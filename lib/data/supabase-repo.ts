@@ -232,11 +232,18 @@ export class SupabaseRepo implements Repo {
   }
 
   async deleteNote(id: string) {
-    const { data: atts } = await this.sb.from("note_attachments").select("storage_path").eq("note_id", id);
+    const { data: atts, error: attsError } = await this.sb.from("note_attachments").select("storage_path").eq("note_id", id);
+    if (attsError) fail(attsError);
+    // Los archivos van primero: storage solo permite borrarlos mientras la nota existe.
+    if (atts?.length) await this.removeFiles(atts.map((a) => a.storage_path));
     const { error, count } = await this.sb.from("notes").delete({ count: "exact" }).eq("id", id);
     if (error) fail(error);
     if (!count) throw new RepoError("not found", "Esa notica no es tuya o ya no existe.");
-    if (atts?.length) await this.sb.storage.from(BUCKET).remove(atts.map((a) => a.storage_path));
+  }
+
+  private async removeFiles(paths: string[]) {
+    const { error } = await this.sb.storage.from(BUCKET).remove(paths);
+    if (error) fail({ message: error.message }, "No pudimos borrar la imagen. Inténtalo nuevamente.");
   }
 
   async setArchived(id: string, archived: boolean) {
@@ -256,7 +263,11 @@ export class SupabaseRepo implements Repo {
       if (error) fail(error);
       return;
     }
-    const { error } = await this.sb.from("note_reactions").upsert({ note_id: id, user_id: v.me.id, reaction_type: reaction }, { onConflict: "note_id,user_id" });
+    // Sin upsert de fusión: reescribiría note_id y user_id, y solo reaction_type es editable.
+    const { error: insertError } = await this.sb.from("note_reactions")
+      .upsert({ note_id: id, user_id: v.me.id, reaction_type: reaction }, { onConflict: "note_id,user_id", ignoreDuplicates: true });
+    if (insertError) fail(insertError);
+    const { error } = await this.sb.from("note_reactions").update({ reaction_type: reaction }).eq("note_id", id).eq("user_id", v.me.id);
     if (error) fail(error);
     if (v.partner) await notifyUser(v.partner.id, "reactions", { noteId: id });
   }
@@ -318,10 +329,12 @@ export class SupabaseRepo implements Repo {
   }
 
   async deleteMemory(id: string) {
-    const { data } = await this.sb.from("memories").select("photo_path").eq("id", id).maybeSingle();
+    const { data, error: readError } = await this.sb.from("memories").select("photo_path").eq("id", id).maybeSingle();
+    if (readError) fail(readError);
+    // La foto va primero: storage solo permite borrarla mientras el recuerdo existe.
+    if (data?.photo_path) await this.removeFiles([data.photo_path]);
     const { error } = await this.sb.from("memories").delete().eq("id", id);
     if (error) fail(error);
-    if (data?.photo_path) await this.sb.storage.from(BUCKET).remove([data.photo_path]);
   }
 
   async listPlans(): Promise<Plan[]> {

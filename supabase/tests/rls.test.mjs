@@ -171,6 +171,43 @@ test('reacciones: solo quien recibe; ambos las ven; externos no', async () => {
   assert.equal(outsider.length, 0);
 });
 
+test('reacciones: la base permite crearlas y cambiar solo el tipo', async () => {
+  const n = await newNote(IVAN, LAURA);
+  const react = (type) => as(LAURA, async (c) => {
+    await c.query(`insert into public.note_reactions (note_id, user_id, reaction_type) values ($1,$2,$3) on conflict (note_id, user_id) do nothing`, [n.id, LAURA, type]);
+    await c.query(`update public.note_reactions set reaction_type = $3 where note_id = $1 and user_id = $2`, [n.id, LAURA, type]);
+  }, { commit: true });
+  await react('abrazo');
+  await react('beso');
+  const seen = await as(IVAN, (c) => rows(c, `select reaction_type from public.note_reactions where note_id = $1`, [n.id]));
+  assert.deepEqual(seen.map((r) => r.reaction_type), ['beso']);
+  await assert.rejects(as(LAURA, (c) => c.query(`update public.note_reactions set note_id = note_id where note_id = $1`, [n.id])), /permission denied/);
+});
+
+test('las fotos solo se pueden borrar mientras su nota o recuerdo existe', async () => {
+  const n = await newNote(IVAN, LAURA);
+  const notePath = `notes/${SPACE}/${n.id}/borrar.jpg`;
+  const memoryPath = `memories/${SPACE}/borrar.jpg`;
+  await as(IVAN, async (c) => {
+    await c.query(`insert into storage.objects (bucket_id, name) values ('noticas', $1), ('noticas', $2)`, [notePath, memoryPath]);
+    await c.query(`insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'Paseo',$3)`, [SPACE, IVAN, memoryPath]);
+  }, { commit: true });
+  const remove = (user, path) => as(user, async (c) => (await c.query(`delete from storage.objects where name = $1`, [path])).rowCount);
+
+  assert.equal(await remove(IVAN, notePath), 1);
+  assert.equal(await remove(IVAN, memoryPath), 1);
+  assert.equal(await remove(LAURA, notePath), 0, 'quien recibe no borra el adjunto');
+  assert.equal(await remove(LAURA, memoryPath), 0, 'solo borra la foto quien creó el recuerdo');
+
+  await as(IVAN, async (c) => {
+    await c.query(`delete from public.notes where id = $1`, [n.id]);
+    await c.query(`delete from public.memories where photo_path = $1`, [memoryPath]);
+  }, { commit: true });
+  assert.equal(await remove(IVAN, notePath), 0, 'sin la nota, el archivo queda huérfano');
+  assert.equal(await remove(IVAN, memoryPath), 0, 'sin el recuerdo, la foto queda huérfana');
+  await db.query(`delete from storage.objects where name in ($1, $2)`, [notePath, memoryPath]);
+});
+
 test('favoritos privados y lecturas invisibles para el remitente', async () => {
   const n = await newNote(IVAN, LAURA);
   await as(LAURA, async (c) => {
