@@ -11,6 +11,9 @@ export async function proxy(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return NextResponse.next(); // vista previa o sin configurar
+  // El callback de Google llega sin sesión. No se consulta Auth aquí: una
+  // sesión vieja e inválida borraría el verificador PKCE antes del canje.
+  if (request.nextUrl.pathname === "/auth/callback") return NextResponse.next();
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(url, key, {

@@ -5,10 +5,11 @@ import { useState, useTransition } from "react";
 import { previewSignInAction, sendCodeAction, verifyCodeAction } from "@/app/actions";
 import { IconBack } from "@/components/icons";
 import { LogoMark } from "@/components/Logo";
+import { GoogleButton } from "./GoogleButton";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-ink/15 bg-paper px-3.5 text-[1.05rem] outline-none focus:border-ink/45";
 
-export function LoginForm({ preview, configured }: { preview: boolean; configured: boolean }) {
+export function LoginForm({ preview, configured, oauthError }: { preview: boolean; configured: boolean; oauthError: string | null }) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -42,56 +43,64 @@ export function LoginForm({ preview, configured }: { preview: boolean; configure
           </div>
         ) : !configured ? (
           <p className="mt-4 text-[0.98rem]">Noticas todavía no está conectada a su base de datos. Revisa el README para configurarla.</p>
-        ) : step === "email" ? (
-          <form
-            className="mt-5 flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setError(null);
-              start(async () => {
-                const r = await sendCodeAction(email);
-                if (r.ok) setStep("code");
-                else setError(r.error);
-              });
-            }}
-          >
-            <p className="text-[0.98rem] text-ink-soft">Noticas es solo por invitación. Escribe tu correo y te mandamos un código para entrar.</p>
-            <label className="text-[0.95rem]">Tu correo
-              <input type="email" required autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
-            </label>
-            {error && <p role="alert" className="text-[0.92rem] text-terracota-ink">{error}</p>}
-            <button disabled={pending} className="press min-h-12 rounded-full bg-terracota-ink px-5 font-medium text-paper disabled:opacity-60">
-              {pending ? "Enviando…" : "Enviarme un código"}
-            </button>
-          </form>
         ) : (
-          <form
-            className="mt-5 flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setError(null);
-              start(async () => {
-                const r = await verifyCodeAction(email, code);
-                if (r && !r.ok) setError(r.error);
-              });
-            }}
-          >
-            <p className="text-[0.98rem] text-ink-soft">Si tu correo está invitado, te llegó un código. Escríbelo aquí.</p>
-            <label className="text-[0.95rem]">Código
-              <input
-                required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={10}
-                value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                className={`${field} tracking-[0.3em] tabular-nums`}
-              />
-            </label>
-            {error && <p role="alert" className="text-[0.92rem] text-terracota-ink">{error}</p>}
-            <button disabled={pending} className="press min-h-12 rounded-full bg-terracota-ink px-5 font-medium text-paper disabled:opacity-60">
-              {pending ? "Entrando…" : "Entrar"}
-            </button>
-            <button type="button" onClick={() => { setStep("email"); setCode(""); }} className="text-[0.92rem] text-ink-soft underline underline-offset-4">
-              Usar otro correo
-            </button>
-          </form>
+          <>
+            <div className="mt-5">
+              <GoogleButton initialError={oauthError} />
+            </div>
+            <p className="mt-5 border-t border-ink/15 pt-3 text-center text-[0.92rem] text-ink-soft">o con tu correo</p>
+            {step === "email" ? (
+              <form
+                className="mt-5 flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setError(null);
+                  start(async () => {
+                    const r = await sendCodeAction(email);
+                    if (r.ok) setStep("code");
+                    else setError(r.error);
+                  });
+                }}
+              >
+                <p className="text-[0.98rem] text-ink-soft">Noticas es solo por invitación. Escribe tu correo y te mandamos un código para entrar.</p>
+                <label className="text-[0.95rem]">Tu correo
+                  <input type="email" required autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
+                </label>
+                {error && <p role="alert" className="text-[0.92rem] text-terracota-ink">{error}</p>}
+                <button disabled={pending} className="press min-h-12 rounded-full bg-terracota-ink px-5 font-medium text-paper disabled:opacity-60">
+                  {pending ? "Enviando…" : "Enviarme un código"}
+                </button>
+              </form>
+            ) : (
+              <form
+                className="mt-5 flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setError(null);
+                  start(async () => {
+                    const r = await verifyCodeAction(email, code);
+                    if (r && !r.ok) setError(r.error);
+                  });
+                }}
+              >
+                <p className="text-[0.98rem] text-ink-soft">Si tu correo está invitado, te llegó un código. Escríbelo aquí.</p>
+                <label className="text-[0.95rem]">Código
+                  <input
+                    required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={10}
+                    value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                    className={`${field} tracking-[0.3em] tabular-nums`}
+                  />
+                </label>
+                {error && <p role="alert" className="text-[0.92rem] text-terracota-ink">{error}</p>}
+                <button disabled={pending} className="press min-h-12 rounded-full bg-terracota-ink px-5 font-medium text-paper disabled:opacity-60">
+                  {pending ? "Entrando…" : "Entrar"}
+                </button>
+                <button type="button" onClick={() => { setStep("email"); setCode(""); }} className="text-[0.92rem] text-ink-soft underline underline-offset-4">
+                  Usar otro correo
+                </button>
+              </form>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -16,9 +16,9 @@
 
    **No** definas `NOTICAS_PREVIEW` en Vercel. (En producción la vista previa no se activa aunque la definas.)
 4. Deploy.
-5. En Supabase → **Authentication → URL Configuration**, pon la URL final como `Site URL`.
+5. En Supabase → **Authentication → URL Configuration**, pon la URL final como `Site URL` y agrega `https://TU-APP.vercel.app/auth/callback` en `Redirect URLs` (ver `docs/SETUP_SUPABASE.md`, sección 4).
 6. Si usas un dominio propio, agrégalo en Vercel → Domains. Web Push en iPhone necesita HTTPS (Vercel lo da).
-7. Cron: ver `docs/SETUP_SUPABASE.md`, paso 7.
+7. Cron: ver `docs/SETUP_SUPABASE.md`, paso 8.
 
 ## Después de publicar
 

@@ -39,11 +39,50 @@ Comprueba en **Storage** que existe el bucket `noticas` y que **no** es público
 
 **Authentication → Sign In / Providers**:
 
-- Desactiva **Allow new users to sign up**.
-- Deja activo **Email**. Desactiva los demás proveedores.
+- Desactiva **Allow new users to sign up**. Debe seguir desactivado también con Google.
+- Deja activos solo **Email** y **Google** (sección 4). Desactiva los demás proveedores.
 - **Confirm email**: activado.
 
-## 4. Correo con código
+## 4. Entrar con Google
+
+Google no crea cuentas: entra solo quien ya tiene una cuenta creada en la sección 6 con **el mismo correo** de su cuenta de Google. Supabase vincula ambas por ese correo. Cualquier otra cuenta de Google ve un mensaje de que no está invitada.
+
+En los ejemplos, `TU_REF` es la referencia de tu proyecto de Supabase y `TU-APP` el dominio de tu app.
+
+### 4.1 Crear el cliente OAuth en Google
+
+1. En https://console.cloud.google.com crea un proyecto o elige uno.
+2. Abre **Google Auth Platform** y completa los datos básicos (nombre de la app y correo de contacto). En **Audience** elige **External**.
+3. Mientras la app esté en modo **Testing**, agrega en **Test users** los correos de las dos personas.
+4. En **Data Access** bastan los permisos básicos: `openid`, `.../auth/userinfo.email` y `.../auth/userinfo.profile`.
+5. En **Clients → Create client** elige el tipo **Web application**.
+6. En **Authorized redirect URIs** agrega la dirección de Supabase, no la de la app:
+
+   ```text
+   https://TU_REF.supabase.co/auth/v1/callback
+   ```
+
+7. Copia el **Client ID** y el **Client secret**.
+
+### 4.2 Activar el proveedor en Supabase
+
+**Authentication → Sign In / Providers → Google**: actívalo, pega el Client ID y el Client secret, y guarda. Estos valores viven solo en Supabase: la app no necesita variables nuevas.
+
+### 4.3 Autorizar las direcciones de la app
+
+**Authentication → URL Configuration**:
+
+- `Site URL`: la URL de Vercel (`https://TU-APP.vercel.app`).
+- `Redirect URLs`: el callback de cada dirección desde la que se vaya a entrar:
+
+  ```text
+  https://TU-APP.vercel.app/auth/callback
+  http://localhost:3000/auth/callback
+  ```
+
+Si falta una dirección, Supabase devuelve a la persona a `Site URL` y la sesión no se crea. Si usas un dominio propio, agrega también su callback.
+
+## 5. Correo con código
 
 La app pide un código de 6 dígitos (funciona mejor que un enlace mágico dentro de la app instalada en iPhone).
 
@@ -59,9 +98,7 @@ Asunto sugerido: `Tu código de Noticas`.
 
 Recomendado: configura SMTP propio en **Project Settings → Auth → SMTP** (Resend, Postmark…). El SMTP de prueba de Supabase tiene un límite muy bajo de correos por hora.
 
-**Authentication → URL Configuration**: `Site URL` = la URL de Vercel.
-
-## 5. Invitar a Iván y Laura
+## 6. Invitar a Iván y Laura
 
 Desde tu computador, con `.env.local` lleno:
 
@@ -69,9 +106,9 @@ Desde tu computador, con `.env.local` lleno:
 node --env-file=.env.local scripts/setup-space.mjs ivan@correo.com "Iván" laura@correo.com "Laura"
 ```
 
-Crea las dos cuentas confirmadas, el espacio y las dos membresías. Un tercer intento de agregar a alguien falla en la base.
+Crea las dos cuentas confirmadas, el espacio y las dos membresías. Un tercer intento de agregar a alguien falla en la base. Para entrar con Google, usa aquí el correo de la cuenta de Google de cada persona.
 
-## 6. Notificaciones
+## 7. Notificaciones
 
 ```bash
 node scripts/generate-vapid.mjs
@@ -79,7 +116,7 @@ node scripts/generate-vapid.mjs
 
 Copia las dos claves a `.env.local` y a Vercel, con `VAPID_SUBJECT=mailto:tu-correo`.
 
-## 7. Avisos de sorpresas programadas
+## 8. Avisos de sorpresas programadas
 
 Las notas programadas se **desbloquean solas** a su hora (lo decide la base). Lo que necesita un cron es el **aviso push**.
 
@@ -98,6 +135,8 @@ select cron.schedule(
 
 Guarda el `CRON_SECRET` en Vault si prefieres no dejarlo en texto dentro del job.
 
-## 8. Comprobar
+## 9. Comprobar
+
+Con el despliegue listo, prueba «Continuar con Google» con una cuenta invitada (debe llegar a Inicio) y con otra que no lo esté (debe ver el mensaje de que no está invitada).
 
 Sigue la lista «Verificación en Supabase» de `TEST_REPORT.md`. Esa verificación no se pudo hacer durante el desarrollo porque no había un proyecto disponible.
