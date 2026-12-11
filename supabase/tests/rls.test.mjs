@@ -5,7 +5,7 @@
 // Postgres desechable con superusuario).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import pg from 'pg';
@@ -64,8 +64,9 @@ before(async () => {
   const url = new URL(ADMIN_URL); url.pathname = `/${DB}`;
   db = new pg.Pool({ connectionString: url.toString(), max: 4 });
   await db.query(readFileSync(path.join(here, '../local-shim/00_supabase_shim.sql'), 'utf8'));
-  for (const f of ['20261210000000_noticas.sql', '20261211000000_papeleria.sql']) {
-    await db.query(readFileSync(path.join(here, '../migrations', f), 'utf8'));
+  const migrations = path.join(here, '../migrations');
+  for (const f of readdirSync(migrations).filter((name) => name.endsWith('.sql')).sort()) {
+    await db.query(readFileSync(path.join(migrations, f), 'utf8'));
   }
 
   await db.query(`insert into auth.users (id, email, raw_user_meta_data) values
@@ -86,6 +87,14 @@ test('se crean perfiles y preferencias al aceptar la invitación', async () => {
   assert.equal(p.rows[0].display_name, 'Iván');
   const np = await db.query(`select thinking_of_you from public.notification_preferences where user_id = $1`, [LAURA]);
   assert.equal(np.rows[0].thinking_of_you, false, '"Pensé en ti" es opt-in');
+});
+
+test('service_role puede crear un espacio (scripts/setup-space.mjs)', async () => {
+  await asService(async (c) => {
+    const { id } = (await c.query(`insert into public.spaces (created_by) values ($1) returning id`, [IVAN])).rows[0];
+    await c.query(`select user_id from public.space_members where space_id = $1`, [id]);
+    await c.query(`delete from public.spaces where id = $1`, [id]);
+  });
 });
 
 test('máximo dos integrantes por espacio', async () => {

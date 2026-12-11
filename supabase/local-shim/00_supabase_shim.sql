@@ -67,8 +67,6 @@ begin
 end $$;
 grant execute on function storage.foldername(text) to anon, authenticated, service_role;
 
--- Privilegios por defecto equivalentes a los de un proyecto Supabase nuevo.
+-- Igual que un proyecto Supabase sin exposición automática de tablas: los roles
+-- de la API solo tienen los permisos que las migraciones conceden explícitamente.
 grant usage on schema public to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;

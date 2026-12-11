@@ -30,6 +30,7 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 
 1. `supabase/migrations/20261210000000_noticas.sql`
 2. `supabase/migrations/20261211000000_papeleria.sql`
+3. `supabase/migrations/20261212000000_permisos_api.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
