@@ -6,7 +6,15 @@ Tiempo aproximado: 20 minutos. Todo se hace una sola vez.
 
 1. En https://supabase.com/dashboard crea un proyecto. Región sugerida: la más cercana a Colombia disponible (por ejemplo `us-east-1`).
 2. Guarda la contraseña de la base en tu gestor de contraseñas.
-3. En **Project Settings → API** copia `Project URL`, `anon public` y `service_role` a tu `.env.local` (ver `.env.example`). La `service_role` **nunca** va con prefijo `NEXT_PUBLIC_`.
+3. Copia a tu `.env.local` (ver `.env.example`) estos tres datos. Los dos últimos están en **Settings → API Keys**:
+
+   | Variable | Valor en Supabase |
+   | --- | --- |
+   | `NEXT_PUBLIC_SUPABASE_URL` | Project URL |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publishable key (`sb_publishable_…`), o la antigua `anon` |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Secret key (`sb_secret_…`), o la antigua `service_role` |
+
+   La clave secreta **nunca** va con prefijo `NEXT_PUBLIC_`.
 
 ## 2. Aplicar el esquema
 
@@ -18,7 +26,10 @@ npx supabase link --project-ref TU_REF
 npx supabase db push        # aplica supabase/migrations/*
 ```
 
-Opción B, sin CLI: abre **SQL Editor**, pega el contenido de `supabase/migrations/20261210000000_noticas.sql` y ejecútalo.
+Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido de cada archivo:
+
+1. `supabase/migrations/20261210000000_noticas.sql`
+2. `supabase/migrations/20261211000000_papeleria.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -70,10 +81,9 @@ Copia las dos claves a `.env.local` y a Vercel, con `VAPID_SUBJECT=mailto:tu-cor
 
 ## 7. Avisos de sorpresas programadas
 
-Las notas programadas se **desbloquean solas** a su hora (lo decide la base). Lo que necesita un cron es el **aviso push**. Elige una opción:
+Las notas programadas se **desbloquean solas** a su hora (lo decide la base). Lo que necesita un cron es el **aviso push**.
 
-- **Vercel Pro**: el `vercel.json` incluido llama `/api/cron/deliver` cada 5 minutos. Vercel envía `Authorization: Bearer $CRON_SECRET` automáticamente si defines `CRON_SECRET`.
-- **Vercel Hobby** (cron solo una vez al día): borra la entrada de `vercel.json` y usa `pg_cron` + `pg_net` en Supabase (**Database → Extensions**, activa ambas) y luego en SQL Editor:
+`vercel.json` no define ningún cron, porque el plan Hobby de Vercel solo permite uno al día y el despliegue fallaría. Usa `pg_cron` + `pg_net` en Supabase (**Database → Extensions**, activa ambas) y, cuando ya tengas la URL de Vercel, ejecuta en SQL Editor:
 
 ```sql
 select cron.schedule(
