@@ -1,0 +1,277 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { getRepo, RepoError } from "@/lib/data";
+import { isPreviewMode } from "@/lib/env";
+import { rateLimit } from "@/lib/rate-limit";
+import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/supabase/server";
+import { cleanSignaturePath, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
+import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
+import type { UploadFile } from "@/lib/types";
+
+export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+
+const GENERIC = "No pudimos completar eso. Inténtalo nuevamente.";
+const uuid = z.uuid();
+
+async function run<T extends object>(fn: () => Promise<T>, fallback = GENERIC): Promise<ActionResult<T>> {
+  try {
+    const value = await fn();
+    revalidatePath("/", "layout");
+    return { ok: true, ...value };
+  } catch (e) {
+    if (e instanceof RepoError) return { ok: false, error: e.userMessage };
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? fallback };
+    console.error("[noticas] action error", (e as Error)?.name ?? "unknown");
+    return { ok: false, error: fallback };
+  }
+}
+
+async function readImage(value: FormDataEntryValue | null, kind: UploadFile["kind"]): Promise<UploadFile | null> {
+  if (!value || typeof value === "string" || value.size === 0) return null;
+  if (value.size > MAX_IMAGE_BYTES) throw new RepoError("too big", "La imagen pesa más de 8 MB.");
+  const bytes = new Uint8Array(await value.arrayBuffer());
+  const mime = sniffImage(bytes);
+  if (!mime) throw new RepoError("bad type", "Solo podemos guardar imágenes JPG, PNG o WebP.");
+  return { bytes, mime, kind };
+}
+
+async function clientKey(prefix: string) {
+  const h = await headers();
+  return `${prefix}:${h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local"}`;
+}
+
+// ---------------------------------------------------------------- Notas
+
+export async function saveNoteAction(formData: FormData): Promise<ActionResult<{ id: string; scheduled: boolean }>> {
+  return run(async () => {
+    const raw = JSON.parse(String(formData.get("payload") ?? "{}"));
+    const input = noteInputSchema.parse(raw);
+    const files = (await Promise.all([readImage(formData.get("photo"), "photo"), readImage(formData.get("drawing"), "drawing")]))
+      .filter((f): f is UploadFile => f !== null);
+    const repo = await getRepo();
+    const { id, deliveredAt } = await repo.saveNote(input, files);
+    return { id, scheduled: Boolean(deliveredAt && new Date(deliveredAt) > new Date()) };
+  }, "No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.");
+}
+
+export async function deleteNoteAction(id: string) {
+  return run(async () => { await (await getRepo()).deleteNote(uuid.parse(id)); return {}; });
+}
+
+export async function archiveNoteAction(id: string, archived: boolean) {
+  return run(async () => { await (await getRepo()).setArchived(uuid.parse(id), Boolean(archived)); return {}; });
+}
+
+export async function markReadAction(id: string) {
+  try {
+    await (await getRepo()).markRead(uuid.parse(id));
+    revalidatePath("/", "layout");
+  } catch {
+    // Silencioso: marcar como leída nunca debe interrumpir la lectura.
+  }
+}
+
+export async function reactAction(id: string, reaction: string | null) {
+  return run(async () => { await (await getRepo()).setReaction(uuid.parse(id), reactionSchema.parse(reaction)); return {}; });
+}
+
+export async function favoriteAction(id: string, favorite: boolean) {
+  return run(async () => { await (await getRepo()).setFavorite(uuid.parse(id), Boolean(favorite)); return {}; });
+}
+
+export async function nudgeAction() {
+  return run(async () => { await (await getRepo()).sendNudge(); return {}; });
+}
+
+// ------------------------------------------------------ Recuerdos y planes
+
+export async function createMemoryAction(formData: FormData) {
+  return run(async () => {
+    const input = memorySchema.parse({
+      title: formData.get("title") ?? "",
+      description: formData.get("description") || null,
+      anecdote: formData.get("anecdote") || null,
+      memoryDate: formData.get("memoryDate") || null,
+      songUrl: formData.get("songUrl") || null,
+      noteId: formData.get("noteId") || null,
+    });
+    const photo = await readImage(formData.get("photo"), "photo");
+    const { id } = await (await getRepo()).createMemory({ ...input, photo });
+    return { id };
+  }, "No pudimos guardar el recuerdo. Inténtalo nuevamente.");
+}
+
+export async function deleteMemoryAction(id: string) {
+  return run(async () => { await (await getRepo()).deleteMemory(uuid.parse(id)); return {}; });
+}
+
+export async function addPlanAction(description: string) {
+  return run(async () => { await (await getRepo()).addPlan(planSchema.parse(description)); return {}; });
+}
+
+export async function togglePlanAction(id: string, done: boolean) {
+  return run(async () => { await (await getRepo()).setPlanDone(uuid.parse(id), Boolean(done)); return {}; });
+}
+
+export async function deletePlanAction(id: string) {
+  return run(async () => { await (await getRepo()).deletePlan(uuid.parse(id)); return {}; });
+}
+
+// ------------------------------------------------------------- Perfil
+
+const prefsSchema = z.object({ newNotes: z.boolean(), reactions: z.boolean(), surprises: z.boolean(), thinkingOfYou: z.boolean() });
+
+export async function setSignatureAction(path: string | null) {
+  return run(async () => {
+    if (path === null) { await (await getRepo()).setSignature(null); return {}; }
+    if (typeof path !== "string" || path.length > 12000) throw new RepoError("bad", "Esa firma es muy larga. Intenta con un trazo más sencillo.");
+    const clean = cleanSignaturePath(path);
+    if (!clean) throw new RepoError("bad", "No pudimos leer tu firma. Intenta dibujarla otra vez.");
+    await (await getRepo()).setSignature(clean);
+    return {};
+  });
+}
+
+/** Preferencias del dispositivo: se guardan en una cookie, no en la base. */
+export async function setSensoryAction(prefs: unknown) {
+  const clean = parseSensory(JSON.stringify(prefs ?? {}));
+  const jar = await cookies();
+  jar.set(SENSORY_COOKIE, JSON.stringify(clean), {
+    httpOnly: false, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 400,
+  });
+  revalidatePath("/", "layout");
+  return { ok: true as const };
+}
+
+// ---------------------------------------------------------------- Vales
+
+export async function giveVoucherAction(input: unknown) {
+  return run(async () => {
+    if (!rateLimit(await clientKey("vale"), 20, 60 * 60 * 1000)) throw new RepoError("rate", "Demasiados vales seguidos. Intenta en un rato.");
+    await (await getRepo()).giveVoucher(voucherSchema.parse(input));
+    return {};
+  });
+}
+
+export async function redeemVoucherAction(id: string) {
+  return run(async () => { await (await getRepo()).useVoucher(uuid.parse(id)); return {}; });
+}
+
+export async function withdrawVoucherAction(id: string) {
+  return run(async () => { await (await getRepo()).withdrawVoucher(uuid.parse(id)); return {}; });
+}
+
+export async function updatePreferencesAction(prefs: unknown) {
+  return run(async () => { await (await getRepo()).updatePreferences(prefsSchema.parse(prefs)); return {}; });
+}
+
+export async function updateProfileAction(displayName: string, handwriting: boolean) {
+  return run(async () => {
+    await (await getRepo()).updateProfile({ displayName: displayNameSchema.parse(displayName), handwriting: Boolean(handwriting) });
+    return {};
+  });
+}
+
+const pushSchema = z.object({
+  endpoint: z.url().startsWith("https://").max(1000),
+  keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+});
+
+export async function savePushSubscriptionAction(sub: unknown) {
+  return run(async () => {
+    const s = pushSchema.parse(sub);
+    if (isPreviewMode()) return {};
+    const repo = await getRepo();
+    const v = await repo.getViewer();
+    if (!v) throw new RepoError("auth", "Tu sesión expiró.");
+    const sb = await createSupabaseServerClient();
+    const { error } = await sb.from("push_subscriptions").upsert(
+      { user_id: v.me.id, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth },
+      { onConflict: "endpoint" },
+    );
+    if (error) throw new RepoError(error.message, "No pudimos activar las notificaciones.");
+    return {};
+  });
+}
+
+export async function removePushSubscriptionAction(endpoint: string) {
+  return run(async () => {
+    if (isPreviewMode()) return {};
+    const sb = await createSupabaseServerClient();
+    await sb.from("push_subscriptions").delete().eq("endpoint", z.url().parse(endpoint));
+    return {};
+  });
+}
+
+// ------------------------------------------------------- Autenticación
+
+const emailSchema = z.email("Revisa el correo, parece incompleto.").max(254).transform((v) => v.trim().toLowerCase());
+
+/** Envía un código de un solo uso. Nunca crea usuarios: solo invitados. */
+export async function sendCodeAction(email: string): Promise<ActionResult> {
+  if (isPreviewMode()) return { ok: false, error: "En la vista previa se entra con los botones de abajo." };
+  const parsed = emailSchema.safeParse(email);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  if (!rateLimit(await clientKey("otp"), 5, 15 * 60e3)) return { ok: false, error: "Ya pediste varios códigos. Espera unos minutos." };
+  const sb = await createSupabaseServerClient();
+  const { error } = await sb.auth.signInWithOtp({ email: parsed.data, options: { shouldCreateUser: false } });
+  // Misma respuesta exista o no la cuenta, para no revelar quién está invitado.
+  if (error && error.status !== 422 && error.status !== 400) console.error("[noticas] otp error", error.status);
+  return { ok: true };
+}
+
+export async function verifyCodeAction(email: string, code: string): Promise<ActionResult> {
+  if (isPreviewMode()) return { ok: false, error: "No disponible en la vista previa." };
+  const parsedEmail = emailSchema.safeParse(email);
+  const parsedCode = z.string().regex(/^\d{6,10}$/).safeParse(code.trim());
+  if (!parsedEmail.success || !parsedCode.success) return { ok: false, error: "Ese código no parece correcto." };
+  if (!rateLimit(await clientKey("verify"), 10, 15 * 60e3)) return { ok: false, error: "Demasiados intentos. Espera unos minutos." };
+  const sb = await createSupabaseServerClient();
+  const { error } = await sb.auth.verifyOtp({ email: parsedEmail.data, token: parsedCode.data, type: "email" });
+  if (error) return { ok: false, error: "Ese código no funcionó o ya expiró. Pide uno nuevo." };
+  redirect("/inicio");
+}
+
+export async function previewSignInAction(who: string) {
+  if (!isPreviewMode()) return;
+  const { PREVIEW_COOKIE } = await import("@/lib/data/preview-repo");
+  const value = z.enum(["ivan", "laura", "extrano"]).parse(who);
+  (await cookies()).set(PREVIEW_COOKIE, value, { httpOnly: true, sameSite: "lax", path: "/" });
+  redirect("/inicio");
+}
+
+export async function signOutAction() {
+  if (isPreviewMode()) {
+    const { PREVIEW_COOKIE } = await import("@/lib/data/preview-repo");
+    (await cookies()).delete(PREVIEW_COOKIE);
+  } else {
+    const sb = await createSupabaseServerClient();
+    await sb.auth.signOut();
+  }
+  redirect("/");
+}
+
+/** Borra la cuenta y, en cascada, todo lo que la persona escribió. */
+export async function deleteAccountAction(confirmation: string): Promise<ActionResult> {
+  if (confirmation.trim().toLowerCase() !== "borrar") return { ok: false, error: "Escribe «borrar» para confirmar." };
+  if (isPreviewMode()) return { ok: false, error: "En la vista previa no se borran cuentas." };
+  const repo = await getRepo();
+  const v = await repo.getViewer();
+  if (!v) return { ok: false, error: "Tu sesión expiró." };
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data: paths } = await admin.from("note_attachments").select("storage_path, notes!inner(author_id)").eq("notes.author_id", v.me.id);
+    if (paths?.length) await admin.storage.from("noticas").remove(paths.map((p) => p.storage_path));
+    const { error } = await admin.auth.admin.deleteUser(v.me.id);
+    if (error) throw error;
+  } catch {
+    return { ok: false, error: "No pudimos borrar tu cuenta. Inténtalo nuevamente." };
+  }
+  const sb = await createSupabaseServerClient();
+  await sb.auth.signOut();
+  redirect("/");
+}

@@ -1,0 +1,178 @@
+export const PAPER_COLORS = ["mantequilla", "rosa", "salvia", "azul", "lavanda", "crema"] as const;
+export const PAPER_STYLES = ["postit", "carta", "tarjeta", "cuaderno"] as const;
+export const INKS = ["grafito", "azul", "sepia", "bosque"] as const;
+export const STAMPS = ["ninguna", "cafe", "hoja", "luna", "sol", "pajaro", "montana"] as const;
+export const NOTE_KINDS = ["notica", "del_dia", "abre_cuando"] as const;
+export const REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
+
+export type PaperColor = (typeof PAPER_COLORS)[number];
+export type PaperStyle = (typeof PAPER_STYLES)[number];
+export type NoteKind = (typeof NOTE_KINDS)[number];
+export type ReactionKind = (typeof REACTIONS)[number];
+export type Ink = (typeof INKS)[number];
+export type Stamp = (typeof STAMPS)[number];
+
+export const INK_LABEL: Record<Ink, string> = {
+  grafito: "Grafito",
+  azul: "Tinta azul",
+  sepia: "Sepia",
+  bosque: "Verde bosque",
+};
+
+export const STAMP_LABEL: Record<Stamp, string> = {
+  ninguna: "Sin estampilla",
+  cafe: "Tacita de café",
+  hoja: "Hojita",
+  luna: "Luna",
+  sol: "Sol",
+  pajaro: "Pajarito",
+  montana: "Cerros",
+};
+
+export const PAPER_COLOR_LABEL: Record<PaperColor, string> = {
+  mantequilla: "Mantequilla",
+  rosa: "Rosa empolvado",
+  salvia: "Salvia",
+  azul: "Azul suave",
+  lavanda: "Lavanda",
+  crema: "Papel natural",
+};
+
+export const PAPER_STYLE_LABEL: Record<PaperStyle, string> = {
+  postit: "Post-it",
+  carta: "Cartica",
+  tarjeta: "Tarjeta",
+  cuaderno: "Hoja de cuaderno",
+};
+
+export const REACTION_LABEL: Record<ReactionKind, string> = {
+  corazon: "Corazón",
+  abrazo: "Abrazo",
+  sonrisa: "Sonrisa",
+  beso: "Beso",
+  ternura: "Ternura",
+};
+
+export type Person = { id: string; displayName: string };
+
+export type Viewer = {
+  me: Person & { handwriting: boolean; timezone: string; signaturePath: string | null };
+  partner: Person | null;
+  spaceId: string;
+};
+
+export type NoteSummary = {
+  id: string;
+  authorId: string;
+  recipientId: string;
+  content: string;
+  paperColor: PaperColor;
+  paperStyle: PaperStyle;
+  ink: Ink;
+  stamp: Stamp;
+  signed: boolean;
+  /** Copia de la firma al enviar (la pone la base de datos). */
+  signaturePath: string | null;
+  kind: NoteKind;
+  envelopeTitle: string | null;
+  musicUrl: string | null;
+  status: "draft" | "sent";
+  scheduledAt: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archived: boolean;
+  parentNoteId: string | null;
+  isRead: boolean;
+  isFavorite: boolean;
+  reaction: ReactionKind | null; // la reacción de quien recibe
+  hasAttachments: boolean;
+};
+
+export type Attachment = { id: string; type: "photo" | "drawing"; url: string };
+
+export type NoteDetail = NoteSummary & {
+  attachments: Attachment[];
+  parent: { id: string; excerpt: string } | null;
+};
+
+export type SealedNote = {
+  id: string;
+  authorId: string;
+  kind: NoteKind;
+  paperColor: PaperColor;
+  deliveredAt: string;
+};
+
+export type Memory = {
+  id: string;
+  createdBy: string | null;
+  noteId: string | null;
+  title: string;
+  description: string | null;
+  anecdote: string | null;
+  memoryDate: string | null;
+  songUrl: string | null;
+  photoUrl: string | null;
+  createdAt: string;
+};
+
+export type Plan = {
+  id: string;
+  createdBy: string | null;
+  description: string;
+  done: boolean;
+  createdAt: string;
+};
+
+export type Preferences = {
+  newNotes: boolean;
+  reactions: boolean;
+  surprises: boolean;
+  thinkingOfYou: boolean;
+};
+
+export type Nudge = { fromId: string; at: string };
+
+export type NoteInput = {
+  id?: string;
+  content: string;
+  paperColor: PaperColor;
+  paperStyle: PaperStyle;
+  ink: Ink;
+  stamp: Stamp;
+  signed: boolean;
+  kind: NoteKind;
+  envelopeTitle: string | null;
+  musicUrl: string | null;
+  scheduledAt: string | null;
+  parentNoteId: string | null;
+  send: boolean;
+};
+
+export type UploadFile = { bytes: Uint8Array; mime: "image/jpeg" | "image/png" | "image/webp"; kind: "photo" | "drawing" };
+
+export type MemoryInput = {
+  title: string;
+  description: string | null;
+  anecdote: string | null;
+  memoryDate: string | null;
+  songUrl: string | null;
+  noteId: string | null;
+  photo: UploadFile | null;
+};
+
+export type Voucher = {
+  id: string;
+  authorId: string;
+  recipientId: string;
+  title: string;
+  detail: string | null;
+  paperColor: PaperColor;
+  stamp: Stamp;
+  used: boolean;
+  usedAt: string | null;
+  createdAt: string;
+};
+
+export type VoucherInput = { title: string; detail: string | null; paperColor: PaperColor; stamp: Stamp };

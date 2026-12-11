@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "./paper.css";
+
+/* ------------------------------------------------------------------
+   Noticas — sistema visual
+   Papel sobre un escritorio con luz cálida. Ver DESIGN_SYSTEM.md
+   ------------------------------------------------------------------ */
+
+@theme {
+  --color-ground: #f7f4ed;       /* fondo crema */
+  --color-paper: #fffdf7;        /* papel natural */
+  --color-ink: #37332f;          /* tinta principal */
+  --color-ink-soft: #675e56;     /* tinta secundaria (5.4:1 sobre el fondo) */
+  --color-ink-faint: #8a8178;    /* solo para detalles no textuales */
+  --color-line: #e6dfd2;         /* filetes de papel */
+  --color-terracota: #b97963;    /* sellos, cinta, acentos decorativos */
+  --color-terracota-ink: #8b4f3c;/* acción principal y texto de acento (6.4:1 sobre papel) */
+  --color-rosa: #e8bfc5;
+  --color-mantequilla: #f5e6a8;
+  --color-salvia: #d5e2cf;
+  --color-azul: #d7e3ef;
+  --color-lavanda: #e3d9ed;
+  --color-crema: #fffdf7;
+  --color-ink-meta: #544c45;     /* metadatos sobre cualquier papel (≥5:1 incluso en rosa) */
+  --color-kraft: #c9a77c;
+
+  /* Tintas para escribir (todas ≥5:1 sobre cualquier color de papel). */
+  --color-tinta-grafito: #37332f;
+  --color-tinta-azul: #2b4a78;
+  --color-tinta-sepia: #6a4430;
+  --color-tinta-bosque: #2e5440;
+
+  --font-serif: "Fraunces Variable", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-hand: "Kalam", "Segoe Print", "Bradley Hand", cursive;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+:root {
+  color-scheme: light;
+  --paper-shadow: 0 1px 1px rgb(84 62 40 / 0.06), 0 6px 14px -6px rgb(84 62 40 / 0.22);
+  --paper-shadow-lift: 0 2px 2px rgb(84 62 40 / 0.06), 0 18px 30px -12px rgb(84 62 40 / 0.3);
+  /* Ruido de papel: una sola capa estática, muy tenue. */
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35 0 0 0 0 .27 0 0 0 0 .18 0 0 0 .07 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: var(--color-ground);
+  background-image: var(--grain);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  min-height: 100dvh;
+}
+
+::selection { background: color-mix(in oklab, var(--color-terracota) 30%, transparent); color: var(--color-ink); }
+* { caret-color: var(--color-terracota-ink); -webkit-tap-highlight-color: transparent; }
+
+:focus-visible {
+  outline: 2px solid var(--color-terracota-ink);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+a { text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+
+/* Títulos editoriales: Fraunces con eje SOFT para un trazo más cálido. */
+.font-serif, h1, h2, h3 {
+  font-family: var(--font-serif);
+  font-variation-settings: "SOFT" 100, "WONK" 0;
+  font-optical-sizing: auto;
+  text-wrap: balance;
+  letter-spacing: -0.012em;
+}
+
+.hand { font-family: var(--font-hand); }
+/* Lectura cómoda para notas largas o si la persona lo prefiere. */
+.print-text {
+  font-family: var(--font-serif);
+  font-variation-settings: "SOFT" 50, "WONK" 0;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+}
+
+/* Pulsables: respuesta inmediata al toque. */
+.press { transition: transform 160ms var(--ease-out), box-shadow 200ms var(--ease-out), background-color 160ms ease; }
+.press:active { transform: scale(0.97); }
+
+@media (hover: hover) and (pointer: fine) {
+  .lift:hover { transform: translateY(-2px) rotate(var(--r, 0deg)); box-shadow: var(--paper-shadow-lift); }
+}
+.lift { transition: transform 220ms var(--ease-out), box-shadow 220ms var(--ease-out); transform: rotate(var(--r, 0deg)); }
+
+/* Transición compartida tablero → lectura (View Transitions). */
+::view-transition-group(*) { animation-duration: 280ms; animation-timing-function: var(--ease-out); }
+::view-transition-old(*), ::view-transition-new(*) { animation-duration: 200ms; }
+
+/* Barra de desplazamiento con la paleta. */
+* { scrollbar-color: color-mix(in oklab, var(--color-ink) 25%, transparent) transparent; scrollbar-width: thin; }
+
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}

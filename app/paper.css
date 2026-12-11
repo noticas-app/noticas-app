@@ -1,0 +1,304 @@
+/* ==================================================================
+   Noticas — papelería
+   Cada tipo de papel tiene su propia física: el post-it se despega de
+   abajo, la cartica guarda los dobleces, la tarjeta tiene grosor y la
+   hoja de cuaderno viene arrancada. Las variaciones (cinta, ángulo,
+   esquina, grano) se derivan del id de cada nota, así que son estables.
+   ================================================================== */
+
+/* ------------------------------------------------------------------
+   Ambientaciones según la hora de Bogotá. Muy sutiles: solo cambia la
+   luz del escritorio; el papel y la tinta se mantienen.
+   ------------------------------------------------------------------ */
+:root { --sky: transparent; }
+html[data-ambient="amanecer"] { --color-ground: #f9f0e8; --sky: rgb(246 196 168 / 0.28); }
+html[data-ambient="dia"]      { --color-ground: #f7f4ed; --sky: rgb(245 230 168 / 0.22); }
+html[data-ambient="atardecer"]{ --color-ground: #f6ebe1; --sky: rgb(232 170 140 / 0.26); }
+html[data-ambient="luna"]     { --color-ground: #ecebf1; --sky: rgb(160 160 205 / 0.24); }
+html[data-ambient] body {
+  background-image: radial-gradient(130% 42rem at 85% -12rem, var(--sky), transparent 70%), var(--grain);
+  transition: background-color 1.2s ease;
+}
+
+/* ------------------------------------------------------------------
+   Base de papel
+   ------------------------------------------------------------------ */
+.paper {
+  position: relative;
+  color: var(--ink, var(--color-ink));
+  background-color: var(--paper-bg, var(--color-paper));
+  background-image:
+    linear-gradient(160deg, rgb(255 255 255 / 0.45), transparent 38%),
+    var(--grain);
+  background-position: 0 0, var(--gx, 0) var(--gy, 0);
+  box-shadow: var(--paper-shadow);
+  border-radius: 2px 3px 2px 4px / 3px 2px 4px 2px;
+}
+.paper .meta { color: var(--color-ink-meta); }
+
+.paper-crema       { --paper-bg: var(--color-crema);       --tape: var(--color-terracota); --edge: #e8dfcd; }
+.paper-rosa        { --paper-bg: var(--color-rosa);        --tape: #b97963; --edge: #d7a8b0; }
+.paper-mantequilla { --paper-bg: var(--color-mantequilla); --tape: #b97963; --edge: #e2cf86; }
+.paper-salvia      { --paper-bg: var(--color-salvia);      --tape: #8a9a7e; --edge: #bccdb4; }
+.paper-azul        { --paper-bg: var(--color-azul);        --tape: #8796ad; --edge: #bccbdc; }
+.paper-lavanda     { --paper-bg: var(--color-lavanda);     --tape: #9a87ad; --edge: #cbbcd9; }
+
+.ink-grafito { --ink: var(--color-tinta-grafito); }
+.ink-azul    { --ink: var(--color-tinta-azul); }
+.ink-sepia   { --ink: var(--color-tinta-sepia); }
+.ink-bosque  { --ink: var(--color-tinta-bosque); }
+.ink-text    { color: var(--ink, var(--color-ink)); }
+
+/* Esquina levantada (tamaño variable por nota). */
+.paper-curl::after {
+  content: "";
+  position: absolute;
+  right: 0; bottom: 0;
+  width: var(--curl, 22px); height: var(--curl, 22px);
+  background: linear-gradient(315deg, var(--color-ground) 0 46%, color-mix(in oklab, var(--paper-bg, var(--color-paper)) 82%, #7a5a3e) 50%, var(--paper-bg, var(--color-paper)) 62%);
+  border-top-left-radius: 6px;
+  box-shadow: -1px -1px 2px rgb(84 62 40 / 0.12);
+  pointer-events: none;
+}
+
+/* ---- Post-it: franja adhesiva arriba, se despega por abajo. ---- */
+.p-postit {
+  border-radius: 1px;
+  background-image:
+    linear-gradient(to bottom, rgb(0 0 0 / 0.035) 0 15%, rgb(255 255 255 / 0.12) 15% 15.6%, transparent 15.6%),
+    linear-gradient(160deg, rgb(255 255 255 / 0.4), transparent 40%),
+    var(--grain);
+  /* Tres capas: solo el grano se desplaza por nota; los degradados quedan quietos. */
+  background-position: 0 0, 0 0, var(--gx, 0) var(--gy, 0);
+  box-shadow: 0 1px 1px rgb(84 62 40 / 0.08), 0 14px 12px -12px rgb(84 62 40 / 0.42), 0 4px 10px -8px rgb(84 62 40 / 0.2);
+}
+
+/* ---- Cartica: papel de carta con dos dobleces. ---- */
+.p-carta {
+  border-radius: 1px;
+  background-image:
+    linear-gradient(to bottom,
+      transparent calc(33.3% - 1px), rgb(84 62 40 / 0.07) calc(33.3% - 1px), rgb(255 255 255 / 0.55) 33.3%, transparent calc(33.3% + 3px),
+      transparent calc(66.6% - 1px), rgb(84 62 40 / 0.06) calc(66.6% - 1px), rgb(255 255 255 / 0.5) 66.6%, transparent calc(66.6% + 3px)),
+    linear-gradient(175deg, rgb(255 255 255 / 0.5), transparent 45%),
+    var(--grain);
+  background-position: 0 0, 0 0, var(--gx, 0) var(--gy, 0);
+  box-shadow: 0 1px 1px rgb(84 62 40 / 0.07), 0 8px 18px -10px rgb(84 62 40 / 0.28);
+}
+
+/* ---- Tarjeta: cartulina con grosor y un filete interior. ---- */
+.p-tarjeta {
+  border-radius: 9px;
+  box-shadow:
+    inset 0 0 0 8px var(--paper-bg),
+    inset 0 0 0 9px color-mix(in oklab, var(--tape) 45%, transparent),
+    0 1px 0 var(--edge),
+    0 2px 0 color-mix(in oklab, var(--edge) 70%, #7a5a3e),
+    0 10px 18px -10px rgb(84 62 40 / 0.32);
+}
+
+/* ---- Hoja de cuaderno: arrancada, con renglones y margen. ---- */
+.p-cuaderno {
+  --rule: 1.9rem;
+  border-radius: 0 0 2px 3px;
+  padding-left: 3.1rem !important;
+  background-color: var(--paper-bg);
+  background-image:
+    linear-gradient(to right, transparent 2.15rem, rgb(185 121 99 / 0.5) 2.15rem, rgb(185 121 99 / 0.5) calc(2.15rem + 1px), transparent calc(2.15rem + 1px)),
+    linear-gradient(to bottom, transparent calc(var(--rule) - 1px), rgb(76 104 140 / 0.2) calc(var(--rule) - 1px), rgb(76 104 140 / 0.2) var(--rule)),
+    var(--grain);
+  background-size: 100% 100%, 100% var(--rule), auto;
+  background-position: 0 0, 0 0.55rem, var(--gx, 0) var(--gy, 0);
+  clip-path: polygon(0 5px, 4% 1px, 9% 4px, 14% 0, 21% 3px, 27% 1px, 33% 4px, 40% 0, 46% 3px, 52% 1px, 59% 4px, 65% 0, 71% 3px, 78% 1px, 84% 4px, 90% 0, 95% 3px, 100% 1px, 100% 100%, 0 100%);
+  filter: drop-shadow(0 6px 8px rgb(84 62 40 / 0.18)) drop-shadow(0 1px 0 rgb(84 62 40 / 0.08));
+  box-shadow: none;
+}
+.p-cuaderno .hand { line-height: var(--rule) !important; }
+.p-cuaderno.paper-curl::after { display: none; }
+
+/* ------------------------------------------------------------------
+   Cinta washi: posición, ángulo y patrón varían por nota.
+   ------------------------------------------------------------------ */
+.tape {
+  position: absolute;
+  top: -10px; left: var(--tape-x, 50%);
+  width: var(--tape-w, 74px); height: 22px;
+  translate: -50% 0;
+  rotate: var(--tape-rot, -3deg);
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 6px, transparent 6px 12px),
+    color-mix(in oklab, var(--tape, var(--color-terracota)) 42%, transparent);
+  mix-blend-mode: multiply;
+  clip-path: polygon(3% 0, 97% 4%, 100% 30%, 97% 55%, 100% 100%, 2% 96%, 0 70%, 3% 45%, 0 20%);
+  pointer-events: none;
+  z-index: 1;
+}
+.tape[data-pattern="puntos"] {
+  background:
+    radial-gradient(circle at 4px 4px, rgb(255 255 255 / 0.38) 1.3px, transparent 1.8px) 0 0 / 9px 9px,
+    color-mix(in oklab, var(--tape, var(--color-terracota)) 38%, transparent);
+}
+.tape[data-pattern="kraft"] {
+  background: var(--grain), color-mix(in oklab, var(--color-kraft) 62%, transparent);
+}
+.tape[data-pattern="lisa"] {
+  background: color-mix(in oklab, var(--tape, var(--color-terracota)) 34%, transparent);
+}
+/* Cinta en esquina (para polaroids y vales). */
+.tape-corner { top: -8px; left: auto; right: -14px; translate: 0 0; rotate: 38deg; width: 64px; }
+
+/* ------------------------------------------------------------------
+   Firma, estampilla, matasellos
+   ------------------------------------------------------------------ */
+.signature path { stroke: var(--ink, var(--color-ink)); }
+
+.stamp {
+  filter: drop-shadow(0 1px 1px rgb(84 62 40 / 0.25));
+  rotate: var(--stamp-rot, 4deg);
+}
+
+.postmark { color: var(--color-terracota-ink); opacity: 0.55; mix-blend-mode: multiply; }
+
+/* ------------------------------------------------------------------
+   Polaroid (álbum de recuerdos)
+   ------------------------------------------------------------------ */
+.polaroid {
+  position: relative;
+  background: #fffefa;
+  background-image: var(--grain);
+  padding: 0.7rem 0.7rem 0.9rem;
+  box-shadow: 0 1px 1px rgb(84 62 40 / 0.08), 0 12px 22px -12px rgb(84 62 40 / 0.38);
+  border-radius: 2px;
+}
+.polaroid .photo {
+  aspect-ratio: 1 / 1;
+  background: #ece5d8;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgb(55 51 47 / 0.06), inset 0 2px 6px rgb(55 51 47 / 0.12);
+}
+
+/* ------------------------------------------------------------------
+   Vale: un tiquete con talón troquelado.
+   ------------------------------------------------------------------ */
+.voucher {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4.6rem 1fr;
+  border-radius: 6px;
+  background-color: var(--paper-bg);
+  background-image: var(--grain);
+  box-shadow: 0 1px 1px rgb(84 62 40 / 0.08), 0 10px 18px -12px rgb(84 62 40 / 0.35);
+  -webkit-mask:
+    radial-gradient(circle 9px at 4.6rem 0, transparent 98%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 9px at 4.6rem 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+  mask:
+    radial-gradient(circle 9px at 4.6rem 0, transparent 98%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 9px at 4.6rem 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+}
+.voucher .stub {
+  display: grid; place-items: center;
+  border-right: 2px dashed color-mix(in oklab, var(--color-ink) 22%, transparent);
+}
+.used-stamp {
+  position: absolute; right: 1rem; top: 50%;
+  translate: 0 -50%; rotate: -14deg;
+  border: 2.5px solid currentColor; border-radius: 6px;
+  padding: 0.1rem 0.6rem;
+  font-family: var(--font-serif); font-weight: 600; letter-spacing: 0.06em;
+  color: var(--color-terracota-ink);
+  opacity: 0.75; mix-blend-mode: multiply;
+}
+
+/* ------------------------------------------------------------------
+   Mural orgánico: columnas tipo pared de notas, con giros y desfases.
+   ------------------------------------------------------------------ */
+.mural { columns: 2; column-gap: 1.1rem; }
+@media (min-width: 640px) { .mural { columns: 3; column-gap: 1.6rem; } }
+@media (min-width: 1100px) { .mural { columns: 4; } }
+.mural > li { break-inside: avoid; padding-top: var(--dy, 0.9rem); padding-bottom: 0.9rem; }
+.mural .note-text { font-size: 1.05rem; }
+.mural .note-text.hand { font-size: 1.12rem; line-height: 1.34; }
+.mural .p-cuaderno .note-text.hand { font-size: 1.05rem; }
+@media (max-width: 639px) { .mural .paper { padding: 0.95rem 0.9rem 0.9rem; } .mural .p-cuaderno { padding-left: 2.6rem !important; } }
+
+/* ------------------------------------------------------------------
+   Navegación inferior: una tira de papel arrancada.
+   ------------------------------------------------------------------ */
+.nav-strip {
+  background-color: color-mix(in oklab, var(--color-ground) 90%, white);
+  background-image: var(--grain);
+  -webkit-mask: linear-gradient(#000, #000) 0 6px / 100% 100% no-repeat, url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='8' viewBox='0 0 120 8' preserveAspectRatio='none'><path d='M0 8V5L6 3l7 2 8-3 9 3 7-2 8 3 9-4 7 3 8-2 9 3 7-3 8 2 9-3 7 3 8-2 3 1v4z'/></svg>") 0 0 / 120px 8px repeat-x;
+  mask: linear-gradient(#000, #000) 0 6px / 100% 100% no-repeat, url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='8' viewBox='0 0 120 8' preserveAspectRatio='none'><path d='M0 8V5L6 3l7 2 8-3 9 3 7-2 8 3 9-4 7 3 8-2 9 3 7-3 8 2 9-3 7 3 8-2 3 1v4z'/></svg>") 0 0 / 120px 8px repeat-x;
+  filter: drop-shadow(0 -6px 10px rgb(84 62 40 / 0.08));
+}
+.nav-scribble { stroke: var(--color-terracota); }
+
+/* Pestañas de índice para Noticas: deslizables, con aviso visual de que hay más. */
+.index-tabs {
+  --fade-l: 2.5rem; --fade-r: 2.5rem;
+  -webkit-mask: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  mask: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  scrollbar-width: none;
+  scroll-padding-inline: 1.25rem;
+}
+.index-tabs::-webkit-scrollbar { display: none; }
+.index-tabs[data-start="true"] { --fade-l: 0px; }
+.index-tabs[data-end="true"] { --fade-r: 0px; }
+
+/* ------------------------------------------------------------------
+   Movimiento del papel
+   ------------------------------------------------------------------ */
+@keyframes paper-drop {
+  from { opacity: 0; transform: translateY(-14px) rotate(calc(var(--r, 0deg) + 3deg)); }
+  60%  { opacity: 1; }
+  to   { opacity: 1; transform: translateY(0) rotate(var(--r, 0deg)); }
+}
+.fresh { animation: paper-drop 520ms var(--ease-out) both; }
+
+@keyframes gentle-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
+.loading-paper { animation: gentle-pulse 1.6s ease-in-out infinite; }
+
+@keyframes stamp-in {
+  from { opacity: 0; transform: scale(1.25) rotate(-20deg); }
+  to   { opacity: 0.75; transform: scale(1) rotate(-14deg); }
+}
+.used-stamp[data-new="true"] { animation: stamp-in 260ms var(--ease-out) both; rotate: 0deg; }
+
+/* ------------------------------------------------------------------
+   Decoración desactivada: sin cintas, estampillas, ilustraciones ni giros.
+   ------------------------------------------------------------------ */
+html[data-decor="off"] .tape,
+html[data-decor="off"] .stamp,
+html[data-decor="off"] .postmark,
+html[data-decor="off"] .illu,
+html[data-decor="off"] .paper-curl::after { display: none !important; }
+html[data-decor="off"] .lift { --r: 0deg !important; }
+html[data-decor="off"] .mural > li { padding-top: 0.9rem; }
+
+/* ------------------------------------------------------------------
+   Movimiento reducido (del sistema o elegido en Perfil). No se apaga
+   todo: se cambian desplazamientos y giros por fundidos cortos, para
+   que el cambio de estado siga notándose.
+   ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="libre"]) *, html:not([data-motion="libre"]) *::before, html:not([data-motion="libre"]) *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity, background-color, color, border-color, box-shadow !important;
+    transition-duration: 140ms !important;
+    scroll-behavior: auto !important;
+  }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .lift, .lift:hover, .press:active { transform: none !important; }
+}
+html[data-motion="calma"] *, html[data-motion="calma"] *::before, html[data-motion="calma"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-property: opacity, background-color, color, border-color, box-shadow !important;
+  transition-duration: 140ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-motion="calma"]::view-transition-group(*),
+html[data-motion="calma"]::view-transition-old(*),
+html[data-motion="calma"]::view-transition-new(*) { animation: none !important; }
+html[data-motion="calma"] .lift, html[data-motion="calma"] .lift:hover, html[data-motion="calma"] .press:active { transform: none !important; }

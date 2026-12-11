@@ -1,0 +1,26 @@
+{
+  "measuredAt": "2026-12-11T03:01:25.413Z",
+  "conditions": "Chromium, CPU 4×, 9 Mbps / 60 ms, next start local",
+  "results": {
+    "/inicio": {
+      "lcp": 240,
+      "cls": 0,
+      "inp": 16
+    },
+    "/escribir": {
+      "lcp": 144,
+      "cls": 0,
+      "inp": 56
+    },
+    "/noticas": {
+      "lcp": 240,
+      "cls": 0,
+      "inp": 32
+    },
+    "/recuerdos": {
+      "lcp": 128,
+      "cls": 0,
+      "inp": 16
+    }
+  }
+}

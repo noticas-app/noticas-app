@@ -1,0 +1,41 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { getRepo } from "@/lib/data";
+import { formatLongDate, formatTime, formatWhen } from "@/lib/time";
+import { prefersHand } from "@/components/paper";
+import { NoteReader } from "./NoteReader";
+
+export const metadata: Metadata = { title: "Una notica" };
+
+export default async function NotePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const repo = await getRepo();
+  const viewer = (await repo.getViewer())!;
+  const note = await repo.getNote(id);
+  // También cubre las notas programadas: antes de su hora no existen para quien las recibe.
+  if (!note) notFound();
+
+  const mine = note.authorId === viewer.me.id;
+  const partner = viewer.partner?.displayName ?? "";
+  const when = note.deliveredAt ?? note.createdAt;
+  const pending = mine && note.status === "sent" && note.deliveredAt && new Date(note.deliveredAt) > new Date();
+
+  return (
+    <NoteReader
+      note={note}
+      mine={mine}
+      hand={prefersHand(viewer, note.content)}
+      signerName={mine ? viewer.me.displayName : partner}
+      heading={mine ? `Para ${partner}` : `De ${partner}`}
+      dateLabel={
+        note.status === "draft"
+          ? "Borrador"
+          : pending
+            ? `Le llegará ${formatWhen(note.deliveredAt!)}`
+            : `${formatLongDate(when)}, ${formatTime(when)}`
+      }
+      partnerName={partner}
+    />
+  );
+}
