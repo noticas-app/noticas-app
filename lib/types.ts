@@ -123,7 +123,7 @@ export type NoteSummary = {
   parentNoteId: string | null;
   isRead: boolean;
   /**
-   * Cuándo se cambió el texto o la canción de una notica ya entregada (lo pone
+   * Cuándo se cambió el texto o el enlace de una notica ya entregada (lo pone
    * la base). Lo ven las dos personas.
    */
   editedAt: string | null;
@@ -202,12 +202,12 @@ export type NoteInput = {
   send: boolean;
 };
 
-/** Cambio de una notica ya entregada: solo el texto y la canción. */
+/** Cambio de una notica ya entregada: solo el texto y el enlace (`musicUrl: undefined` = dejar el enlace como está). */
 export type NoteEditInput = {
   spaceId: string;
   id: string;
   content: string;
-  musicUrl: string | null;
+  musicUrl?: string | null;
 };
 
 export type UploadFile = { bytes: Uint8Array; mime: "image/jpeg" | "image/png" | "image/webp"; kind: "photo" | "drawing" };

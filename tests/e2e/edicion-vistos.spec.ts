@@ -76,10 +76,10 @@ test("editar: validación en el sitio, cancelar no cambia nada y guardar deja la
   await ivan.page.getByTestId("save-edit").click();
   await expect(ivan.page.getByTestId("edit-error")).toContainText("Escribe algo antes de guardar");
   await ivan.page.getByTestId("edit-content").fill("Versión corregida");
-  await ivan.page.getByTestId("edit-music").fill("https://ejemplo.test/cancion");
-  await expect(ivan.page.getByText("Usa un enlace de Spotify")).toBeVisible();
+  await ivan.page.getByTestId("edit-music").fill("http://ejemplo.test/cancion");
+  await expect(ivan.page.getByTestId("link-problem")).toHaveText("Ese enlace usa http://. Debe empezar por https://");
   await ivan.page.getByTestId("save-edit").click();
-  await expect(ivan.page.getByTestId("edit-error")).toContainText("no parece de Spotify");
+  await expect(ivan.page.getByTestId("edit-error")).toHaveText("Ese enlace usa http://. Debe empezar por https://");
 
   // Cancelar deja la notica como estaba.
   await ivan.page.getByTestId("cancel-edit").click();

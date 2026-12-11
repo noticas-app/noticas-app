@@ -1,6 +1,7 @@
 import type { Ink, PaperColor, PaperStyle, Stamp } from "@/lib/types";
-import { parseSong, type SongMeta } from "@/lib/song";
-import { IconMusic } from "./icons";
+import { classifyLink } from "@/lib/link";
+import type { Song, SongMeta } from "@/lib/song";
+import { LinkCardFor } from "./LinkCard";
 import { PostageStamp, Signature } from "./illustrations";
 import { paperClass, paperVars, tapePattern } from "./paper";
 import { SongPreview } from "./SongPreview";
@@ -27,7 +28,7 @@ const SHEET_PAD: Record<PaperStyle, string> = {
 /** La hoja completa de una notica, tal como la ve quien la recibe. */
 export function NoteSheet({
   uid, content, paperColor, paperStyle, ink = "grafito", stamp = "ninguna", hand, signerName, signaturePath,
-  dateLabel, musicUrl, songMeta, images = [], tape = true,
+  dateLabel, musicUrl, linkPreview, images = [], tape = true,
 }: {
   uid: string;
   content: string;
@@ -41,17 +42,20 @@ export function NoteSheet({
   dateLabel?: string;
   musicUrl?: string | null;
   /**
-   * Solo en la lectura: los metadatos de la canción (título, autor, portada) que
-   * el servidor consulta aparte. Si llega, una canción de YouTube o Spotify se
-   * muestra como tarjeta con reproductor; sin él (borrador, listas) queda el enlace.
+   * Solo en la lectura: lo que el servidor averigua aparte del enlace. `song` es lo
+   * que se puede incrustar de un enlace corto de TikTok que el servidor resolvió, y
+   * `meta` el título, autor y portada (oEmbed). Si llega, YouTube, Spotify y TikTok
+   * se muestran como tarjeta con reproductor; sin él (borrador, editor) y para
+   * cualquier otro enlace queda la tarjeta simple de enlace.
    */
-  songMeta?: Promise<SongMeta | null>;
+  linkPreview?: { song: Song | null; meta: Promise<SongMeta | null> };
   images?: { id: string; url: string; type: "photo" | "drawing" }[];
   tape?: boolean;
 }) {
   const ruledHand = paperStyle === "cuaderno" && hand;
   const vars = paperVars(uid);
-  const song = musicUrl && songMeta ? parseSong(musicUrl) : null;
+  const info = musicUrl ? classifyLink(musicUrl) : null;
+  const embedded = !info || !linkPreview ? null : info.kind === "song" ? info.song : info.kind === "tiktok-short" ? linkPreview.song : null;
   return (
     <div
       className={`${paperClass(paperStyle, paperColor)} ink-${ink} ${SHEET_PAD[paperStyle]}`}
@@ -85,18 +89,14 @@ export function NoteSheet({
         </div>
       )}
 
-      {musicUrl && song && songMeta ? (
-        <SongPreview key={song.key} url={musicUrl} song={song} meta={songMeta} />
-      ) : musicUrl && (
-        <a
-          href={musicUrl}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="press mt-6 inline-flex min-h-11 items-center gap-2 rounded-full bg-paper/70 px-4 py-2 text-[0.92rem] text-ink underline-offset-4 hover:underline"
-        >
-          <IconMusic size={20} /> {musicLabel(musicUrl)}
-        </a>
-      )}
+      {musicUrl && (embedded && linkPreview ? (
+        <SongPreview key={embedded.key} url={musicUrl} song={embedded} meta={linkPreview.meta} />
+      ) : info ? (
+        <LinkCardFor url={musicUrl} />
+      ) : (
+        // Un enlace guardado antes de las reglas actuales: se dice, sin enlace ni tarjeta.
+        <p className="mt-6 text-[0.85rem] text-ink-meta" data-testid="link-invalid">Este enlace ya no es válido.</p>
+      ))}
 
       <div className={`mt-8 flex flex-wrap items-end gap-x-4 gap-y-2 ${paperStyle === "tarjeta" ? "justify-center text-center" : "justify-between"}`}>
         {signaturePath ? (

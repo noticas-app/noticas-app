@@ -126,9 +126,9 @@ test("YouTube: video y lista abren su reproductor sin cookies; lo no incrustable
   await openNote(ivan.page, "enviadas", SPOTIFY_NOTE);
   await ivan.page.getByTestId("edit-note").click();
   await ivan.page.getByTestId("edit-music").fill("https://youtu.be/dQw4w9WgXcQ?t=5");
-  await expect(ivan.page.getByTestId("song-hint")).toContainText("Es un enlace de YouTube");
+  await expect(ivan.page.getByTestId("link-hint")).toHaveText("Es una canción: al abrir la notica se verá con su reproductor.");
   await ivan.page.getByTestId("edit-music").fill("https://music.apple.com/co/album/algo/123");
-  await expect(ivan.page.getByTestId("song-hint")).toHaveCount(0);
+  await expect(ivan.page.getByTestId("link-hint")).toHaveText("Es un enlace: se abrirá con un toque.");
   await ivan.page.getByTestId("cancel-edit").click();
 
   await setSong("https://youtu.be/dQw4w9WgXcQ?t=5");
@@ -162,14 +162,15 @@ test("YouTube: video y lista abren su reproductor sin cookies; lo no incrustable
   await card.getByTestId("song-play").click();
   await expect(ivan.page.getByTestId("song-frame")).toHaveAttribute("src", "https://www.youtube-nocookie.com/embed/videoseries?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI&autoplay=1");
 
-  // Enlaces válidos que no se pueden incrustar: queda el botón externo, sin tarjeta.
-  for (const [url, label] of [
-    ["https://spotify.link/abc123", "Escuchar en Spotify"],
-    ["https://music.apple.com/co/album/algo/123", "Escuchar en Apple Music"],
+  // Enlaces válidos que no se pueden incrustar: tarjeta de enlace con el host real, sin reproductor.
+  for (const [url, host] of [
+    ["https://spotify.link/abc123", "spotify.link"],
+    ["https://music.apple.com/co/album/algo/123", "music.apple.com"],
   ] as const) {
     await setSong(url);
     await expect(ivan.page.getByTestId("song-preview")).toHaveCount(0);
-    await expect(ivan.page.getByRole("link", { name: label })).toHaveAttribute("href", url);
+    await expect(ivan.page.getByTestId("link-host")).toHaveText(host);
+    await expect(ivan.page.getByTestId("link-open")).toHaveAttribute("href", url);
   }
   await ivan.ctx.close();
 });
@@ -194,7 +195,7 @@ test("a 375 px la tarjeta cabe, sin desbordar", async ({ page }) => {
   expect(box.x + box.width).toBeLessThanOrEqual(375);
 });
 
-test("las listas marcan las noticas con canción, recibidas y enviadas, sin salirse del pie a 375 px", async ({ browser }) => {
+test("las listas marcan las noticas con canción (nota musical), recibidas y enviadas, sin salirse del pie a 375 px", async ({ browser }) => {
   const laura = await newSession(browser, "laura", { viewport: { width: 375, height: 812 } });
   const ivan = await newSession(browser, "ivan", { viewport: { width: 375, height: 812 } });
 
@@ -205,15 +206,16 @@ test("las listas marcan las noticas con canción, recibidas y enviadas, sin sali
     await who.page.goto(`/noticas?ver=${list}`);
     const song = who.page.getByTestId("note-card").filter({ hasText: withSong });
     const plain = who.page.getByTestId("note-card").filter({ hasText: without });
-    await expect(song.getByTestId("song-mark")).toHaveCount(1);
+    await expect(song.getByTestId("link-mark")).toHaveCount(1);
     await expect(song).toHaveAttribute("aria-label", /, con una canción/);
-    await expect(song.getByTestId("song-mark")).toHaveAttribute("aria-label", "Tiene una canción");
-    await expect(song.getByTestId("song-mark")).toHaveAttribute("title", "Tiene una canción");
-    await expect(plain.getByTestId("song-mark")).toHaveCount(0);
+    await expect(song.getByTestId("link-mark")).toHaveAttribute("data-kind", "song");
+    await expect(song.getByTestId("link-mark")).toHaveAttribute("aria-label", "Tiene una canción");
+    await expect(song.getByTestId("link-mark")).toHaveAttribute("title", "Tiene una canción");
+    await expect(plain.getByTestId("link-mark")).toHaveCount(0);
     await expect(plain).not.toHaveAttribute("aria-label", /canción/);
 
     // Color plano (sin opacidad) y que quepa en el pie.
-    const style = await song.getByTestId("song-mark").evaluate((el) => {
+    const style = await song.getByTestId("link-mark").evaluate((el) => {
       let opacity = 1;
       for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
       return { color: getComputedStyle(el).color, opacity };
@@ -231,7 +233,7 @@ test("las listas marcan las noticas con canción, recibidas y enviadas, sin sali
     // El pie puede partirse en dos líneas en una columna angosta (ya pasaba con la fecha y el visto),
     // pero la marca nunca se sale de él ni de la hoja.
     const fits = await song.evaluate((card) => {
-      const mark = card.querySelector("[data-testid=song-mark]")!.getBoundingClientRect();
+      const mark = card.querySelector("[data-testid=link-mark]")!.getBoundingClientRect();
       const footer = card.querySelector("footer")!.getBoundingClientRect();
       const paper = card.querySelector("article")!.getBoundingClientRect();
       return { insideFooter: mark.left >= footer.left - 1 && mark.right <= footer.right + 1, insidePaper: mark.left >= paper.left && mark.right <= paper.right };
@@ -243,7 +245,7 @@ test("las listas marcan las noticas con canción, recibidas y enviadas, sin sali
 
   // También en «Lo más reciente» de Inicio.
   await laura.page.goto("/inicio");
-  await expect(laura.page.getByTestId("note-card").filter({ hasText: SPOTIFY_NOTE }).getByTestId("song-mark")).toHaveCount(1);
+  await expect(laura.page.getByTestId("note-card").filter({ hasText: SPOTIFY_NOTE }).getByTestId("link-mark")).toHaveCount(1);
   await noHorizontalOverflow(laura.page);
   await laura.ctx.close();
   await ivan.ctx.close();
@@ -347,7 +349,7 @@ test("un sobre «Ábrelo cuando…» sin abrir no delata la canción; abierto, l
   await expect(ivan.page.getByTestId("inline-editor")).toHaveCount(0);
   // Quien la escribió sí ve su canción en su lista.
   await ivan.page.goto("/noticas?ver=enviadas");
-  await expect(ivan.page.getByTestId("note-card").filter({ hasText: "Respira. Todo va a salir bien" }).getByTestId("song-mark")).toHaveCount(1);
+  await expect(ivan.page.getByTestId("note-card").filter({ hasText: "Respira. Todo va a salir bien" }).getByTestId("link-mark")).toHaveCount(1);
   await ivan.ctx.close();
 
   const laura = await newSession(browser, "laura");
@@ -355,7 +357,7 @@ test("un sobre «Ábrelo cuando…» sin abrir no delata la canción; abierto, l
   const sealed = laura.page.getByTestId("note-card").filter({ hasText: "Cuando tengas un día difícil" });
   await expect(sealed).toHaveAttribute("aria-label", /sin abrir/);
   await expect(sealed).not.toHaveAttribute("aria-label", /canción/);
-  await expect(sealed.getByTestId("song-mark")).toHaveCount(0);
+  await expect(sealed.getByTestId("link-mark")).toHaveCount(0);
 
   await sealed.click();
   await laura.page.getByTestId("open-envelope").click();

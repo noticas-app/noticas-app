@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   if (!isPreviewMode()) return NextResponse.json({ error: "not found" }, { status: 404 });
   const { resetPreview } = await import("@/lib/data/preview-repo");
-  const seed = new URL(req.url).searchParams.get("seed") === "empty" ? "empty" : "demo";
-  resetPreview(seed);
+  const params = new URL(req.url).searchParams;
+  const seed = params.get("seed") === "empty" ? "empty" : "demo";
+  resetPreview(seed, { legacyLink: params.get("legacyLink") === "1" });
   return NextResponse.json({ ok: true, seed });
 }

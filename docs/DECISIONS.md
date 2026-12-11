@@ -10,7 +10,7 @@
 | 4 | `delivered_at` calculado por trigger + RLS por hora | La regla «no leer antes de tiempo» vive en la base, no en la interfaz. |
 | 5 | Sobres sellados vía `sealed_notes()` | El destinatario sabe que algo viene, sin ver ni un byte del contenido. |
 | 6 | Visto discreto, no confirmación de lectura: `note_reads` sigue privada y el remitente solo consulta `note_read_status()`; hay que compartir para ver y para ser visto (`profiles.share_reads`) | Antes no había nada. Se cambió a petición del producto: saber que llegó y se abrió tranquiliza, pero sin «en línea», sin conteos y apagable. Quien lo apaga ni ve ni es visto. Cada lectura guarda si se compartía en ese momento (`note_reads.shared`, fijado por la base): encender el interruptor después no destapa lo leído mientras estaba apagado. La otra persona puede leer `share_reads` en el perfil, así que puede notar que está apagado; lo que se garantiza es que no ve cuándo lees. |
-| 26 | Una notica entregada solo cambia de texto y canción; la marca «editada» la pone la base | Lo que ya leyó la otra persona no cambia de papel ni de estilo; lo que sí cambia, se nota. |
+| 26 | Una notica entregada solo cambia de texto y enlace; la marca «editada» la pone la base | Lo que ya leyó la otra persona no cambia de papel ni de estilo; lo que sí cambia, se nota. |
 | 7 | Reacción única y cambiable, sin contadores | Una reacción es un gesto, no una métrica. |
 | 8 | «Pensé en ti» apagado por defecto y limitado a 1 cada 10 min | Opt-in según el brief; evita que se vuelva insistente. |
 | 9 | Letra manuscrita solo en notas ≤320 caracteres y desactivable | Kalam es bonita pero cansa en textos largos. |
@@ -30,6 +30,7 @@
 | 23 | Lo programado vuelve a borradores al pausar | Nada llega durante la pausa ni de sorpresa meses después; quien lo escribió decide. |
 | 24 | Borrar un espacio exige a las dos personas y 7 días; la cuenta, 7 días | Hay tiempo para arrepentirse y descargar los datos. |
 | 25 | El borrado pendiente de un espacio no lo pausa | Pausar es una decisión aparte, que cualquiera puede tomar. |
+| 27 | Una notica puede llevar cualquier enlace `https://`, guardado en `notes.music_url` | La base solo exige `^https://` y 500 caracteres, así que no hace falta migración. El nombre `music_url` queda como deuda (hoy guarda cualquier enlace); renombrarlo exigiría migración y ventana de despliegue sin beneficio para quien usa la app. Un solo validador estricto (`lib/link.ts`) lo comparten el esquema y los formularios. Canciones y TikTok se reproducen al tocar; el resto es una tarjeta con el host real y sin red hasta tocar «Abrir enlace». Para TikTok se usa el Embed Player oficial (`https://www.tiktok.com/player/v1/<id>`) en lugar de `/embed/v2`, y como oEmbed de TikTok no devuelve título, autor ni portada, la tarjeta muestra el `@usuario` leído de la propia dirección. Sin migración, el mensaje del trigger de la base (y su copia en la vista previa) sigue diciendo «canción». Un enlace guardado que ya no pasa la validación (puerto, usuario…) no bloquea editar el texto: se manda `keepLink` y el enlace no se toca; la lectura dice «Este enlace ya no es válido». |
 
 ## Limitaciones del entorno de desarrollo
 

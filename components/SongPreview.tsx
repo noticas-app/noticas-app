@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { SONG_PROVIDER_NAME, type Song, type SongMeta } from "@/lib/song";
-import { IconClose, IconMusic, IconPlay, IconSpotify, IconYouTube } from "./icons";
+import { IconClose, IconMusic, IconPlay, IconSpotify, IconTikTok, IconYouTube } from "./icons";
 
 /*
  * Tarjeta de una canción dentro de la notica (solo en la lectura).
@@ -24,17 +24,29 @@ const SPOTIFY_KIND: Record<string, string> = {
   track: "Canción", album: "Álbum", playlist: "Lista de reproducción", episode: "Episodio", show: "Podcast", artist: "Artista",
 };
 
-const STAGE: Record<Song["provider"], string> = { youtube: "aspect-video", spotify: "h-[152px]" };
+// Zona del reproductor (la misma antes y después del toque). TikTok es vertical (9:16): la que se limita es
+// la tarjeta (ver `figureWidth`) y la zona deriva su alto del ancho, así que conserva 9:16 aunque la pantalla
+// sea baja, en vez de aplastarse con un alto máximo.
+const STAGE: Record<Song["provider"], string> = {
+  youtube: "aspect-video",
+  spotify: "h-[152px]",
+  tiktok: "aspect-[9/16]",
+};
 
 // Reproductor: permisos justos para que funcione y nada más.
 const ALLOW: Record<Song["provider"], string> = {
   youtube: "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write",
   spotify: "encrypted-media; fullscreen; picture-in-picture; clipboard-write",
+  tiktok: "autoplay; encrypted-media; fullscreen; picture-in-picture",
 };
+
+// Ancho de la tarjeta de TikTok: 17rem como mucho, y nunca más que el que haría pasar la zona vertical del 75 %
+// del alto de la pantalla (ancho = alto × 9/16). Centrada.
+const TIKTOK_FIGURE = "mx-auto w-[min(100%,17rem,calc(75dvh*9/16))]";
 
 function playerSrc(song: Song) {
   // Tras el toque el navegador deja arrancar el video; Spotify no admite este parámetro.
-  if (song.provider !== "youtube") return song.embedUrl;
+  if (song.provider === "spotify") return song.embedUrl;
   return `${song.embedUrl}${song.embedUrl.includes("?") ? "&" : "?"}autoplay=1`;
 }
 
@@ -92,12 +104,12 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
   const provider = SONG_PROVIDER_NAME[song.provider];
   return (
     <figure
-      className="mt-6 overflow-hidden rounded-[14px] border border-ink/12 bg-paper/80 shadow-[0_1px_0_rgb(84_62_40/.08)]"
+      className={`@container mt-6 overflow-hidden rounded-[14px] border border-ink/12 bg-paper/80 shadow-[0_1px_0_rgb(84_62_40/.08)] ${song.provider === "tiktok" ? TIKTOK_FIGURE : ""}`}
       data-testid="song-preview"
       data-provider={song.provider}
       data-state={playing ? "playing" : "card"}
     >
-      <div className={`relative w-full ${STAGE[song.provider]}`}>
+      <div className={`relative w-full ${STAGE[song.provider]}`} data-testid="song-stage">
         {playing ? (
           <iframe
             ref={frame}
@@ -119,7 +131,10 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
         )}
       </div>
 
-      <figcaption className="flex h-14 items-center justify-between gap-3 px-3.5 text-[0.85rem]">
+      {/* Nada se recorta a ningún ancho: en YouTube y Spotify (anchas) el texto y el enlace van en una línea y, si
+          no caben, el enlace baja. La de TikTok es angosta (17rem): siempre van en dos filas, así «Cerrar
+          reproductor» y «Abrir en TikTok» caben y la tarjeta no cambia de alto al reproducir. */}
+      <figcaption className={`${song.provider === "tiktok" ? "flex flex-col items-start gap-0.5 py-1.5" : "flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1"} px-3.5 text-[0.85rem]`}>
         {playing ? (
           <button
             type="button"
@@ -137,31 +152,33 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
           target="_blank"
           rel="noopener noreferrer nofollow"
           aria-label={`Abrir en ${provider}`}
-          className="press -mr-2 inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink"
+          className={`press inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink ${song.provider === "tiktok" ? "self-end -mr-2" : "-mr-2"}`}
           data-testid="song-open"
         >
-          Abrir<span className="hidden min-[420px]:inline">&nbsp;en {provider}</span>
+          {/* «en Spotify» solo si la TARJETA es ancha (consulta de contenedor, no de pantalla): así el texto
+              depende del espacio que hay de verdad. En TikTok siempre cabe entero (dos filas). */}
+          Abrir<span className={song.provider === "tiktok" ? "" : "hidden @[22rem]:inline"}>&nbsp;en {provider}</span>
         </a>
       </figcaption>
     </figure>
   );
 }
 
-/** Franja de abajo con la tarjeta cerrada: marca del proveedor y, en YouTube, título y autor. */
+/** Franja de abajo con la tarjeta cerrada: marca del proveedor y, en YouTube y TikTok, título y autor. */
 function Caption({ song, data }: { song: Song; data: SongMeta | null }) {
-  const youtube = song.provider === "youtube";
+  const provider = song.provider;
   // En Spotify el título ya va dentro de la tarjeta; aquí solo queda la marca.
-  const detailed = youtube && data;
+  const detailed = provider === "youtube" ? data : provider === "tiktok" ? { title: data?.title ?? "TikTok", author: data?.author ?? null } : null;
   return (
-    <span className="flex min-w-0 items-center gap-2.5 text-ink-meta" data-testid="song-caption">
-      {youtube ? <IconYouTube size={20} /> : <IconSpotify size={20} />}
+    <span className={`flex min-w-0 items-center gap-2.5 text-ink-meta ${provider === "tiktok" ? "min-h-11 max-w-full" : "flex-1 basis-40"}`} data-testid="song-caption">
+      {provider === "youtube" ? <IconYouTube size={20} /> : provider === "tiktok" ? <IconTikTok size={20} /> : <IconSpotify size={20} />}
       {detailed ? (
         <span className="min-w-0 leading-tight">
-          <span className="block truncate text-[0.9rem] text-ink">{data.title}</span>
-          {data.author && <span className="block truncate text-[0.8rem]">{data.author}</span>}
+          <span className="block truncate text-[0.9rem] text-ink">{detailed.title}</span>
+          {detailed.author && <span className="block truncate text-[0.8rem]">{detailed.author}</span>}
         </span>
       ) : (
-        <span>{SONG_PROVIDER_NAME[song.provider]}</span>
+        <span>{SONG_PROVIDER_NAME[provider]}</span>
       )}
     </span>
   );
@@ -173,6 +190,31 @@ function Face({ song, data, playRef, onPlay }: { song: Song; data: SongMeta | nu
   const [coverFailed, setCoverFailed] = useState(false);
   const cover = data?.thumbnail && !coverFailed ? data.thumbnail : null;
   const youtube = song.provider === "youtube";
+  const play = (className: string, size: number) => (
+    <button
+      ref={playRef}
+      type="button"
+      onClick={onPlay}
+      aria-label={data ? `Reproducir «${data.title}»` : `Reproducir en ${provider}`}
+      className={`press grid place-items-center rounded-full bg-terracota-ink pl-0.5 text-paper shadow-[0_2px_6px_rgb(55_51_47/.28)] hover:brightness-110 ${className}`}
+      data-testid="song-play"
+    >
+      <IconPlay size={size} />
+    </button>
+  );
+
+  // TikTok no trae portada (sus URL son firmadas): un papelito con la marca, el @usuario y el botón.
+  if (song.provider === "tiktok") {
+    return (
+      <div className="grid size-full place-items-center bg-line px-4 text-center">
+        <div className="flex flex-col items-center gap-3.5 text-ink-meta">
+          <span aria-hidden="true"><IconTikTok size={44} /></span>
+          {song.handle && <p className="max-w-full break-all font-serif text-[1.15rem] leading-snug text-ink">@{song.handle}</p>}
+          {play("size-14", 26)}
+        </div>
+      </div>
+    );
+  }
 
   const art = (
     <div className={`relative overflow-hidden bg-line ${youtube ? "size-full" : "size-28 shrink-0 rounded-[10px]"}`}>
@@ -190,16 +232,7 @@ function Face({ song, data, playRef, onPlay }: { song: Song; data: SongMeta | nu
           <IconMusic size={youtube ? 44 : 36} />
         </span>
       )}
-      <button
-        ref={playRef}
-        type="button"
-        onClick={onPlay}
-        aria-label={data ? `Reproducir «${data.title}»` : `Reproducir en ${provider}`}
-        className="press absolute bottom-2 right-2 grid size-12 place-items-center rounded-full bg-terracota-ink pl-0.5 text-paper shadow-[0_2px_6px_rgb(55_51_47/.28)] hover:brightness-110"
-        data-testid="song-play"
-      >
-        <IconPlay size={22} />
-      </button>
+      {play("absolute bottom-2 right-2 size-12", 22)}
     </div>
   );
 

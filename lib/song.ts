@@ -1,6 +1,7 @@
 /**
- * Canciones en una notica: reconoce enlaces de YouTube y Spotify, deriva la
- * dirección del reproductor incrustado y valida lo que devuelve oEmbed.
+ * Contenido incrustable en una notica: reconoce enlaces de YouTube, Spotify y
+ * TikTok, deriva la dirección del reproductor incrustado y valida lo que
+ * devuelve oEmbed. (Se llama «song» por historia; también cubre los TikTok.)
  *
  * Seguridad: nada de lo que se construye aquí usa el texto de la persona
  * tal cual. Se analiza la URL de forma estricta (https, sin credenciales ni
@@ -9,11 +10,11 @@
  * Sin dependencias: se usa en el navegador, en el servidor y en las pruebas.
  */
 
-export type SongProvider = "youtube" | "spotify";
+export type SongProvider = "youtube" | "spotify" | "tiktok";
 
 export type Song = {
   provider: SongProvider;
-  /** video | playlist (YouTube); track | album | playlist | episode | show | artist (Spotify). */
+  /** video | playlist (YouTube); track | album | playlist | episode | show | artist (Spotify); video (TikTok). */
   kind: string;
   id: string;
   /** Identifica la canción (no la URL escrita): sirve para casar metadatos con su enlace. */
@@ -24,6 +25,8 @@ export type Song = {
   openUrl: string;
   /** Consulta oEmbed (solo hosts de la lista cerrada). */
   oembedUrl: string;
+  /** Solo TikTok: el @usuario (validado) que aparece en el enlace, sin la arroba. */
+  handle?: string;
 };
 
 export type SongMeta = {
@@ -33,11 +36,12 @@ export type SongMeta = {
   thumbnail: { src: string; width: number; height: number } | null;
 };
 
-export const SONG_PROVIDER_NAME: Record<SongProvider, string> = { youtube: "YouTube", spotify: "Spotify" };
+export const SONG_PROVIDER_NAME: Record<SongProvider, string> = { youtube: "YouTube", spotify: "Spotify", tiktok: "TikTok" };
 
 /** Orígenes de los reproductores: deben coincidir con `frame-src` en next.config.ts. */
 export const YOUTUBE_EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 export const SPOTIFY_EMBED_ORIGIN = "https://open.spotify.com";
+export const TIKTOK_EMBED_ORIGIN = "https://www.tiktok.com";
 
 /**
  * Miniaturas que aceptamos de oEmbed. Es la misma lista (host y ruta) que
@@ -54,6 +58,8 @@ export const THUMBNAIL_RULES: Record<SongProvider, { host: string; subdomains?: 
     { host: "mosaic.scdn.co", path: "/" },
     { host: "spotifycdn.com", subdomains: true, path: "/image/" },
   ],
+  // Sin portadas de TikTok: sus URL son firmadas y ensancharían la lista de next/image.
+  tiktok: [],
 };
 
 const MAX_URL = 500;
@@ -150,15 +156,65 @@ function parseSpotify(u: URL): Song | null {
   };
 }
 
+// ---------------------------------------------------------------- TikTok
+
+const TIKTOK_HOSTS = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com"]);
+const TIKTOK_SHORT_HOSTS = new Set(["vm.tiktok.com", "vt.tiktok.com"]);
+const TIKTOK_USER = /^@[A-Za-z0-9._]{1,24}$/;
+const TIKTOK_ID = /^[0-9]{15,22}$/;
+const TIKTOK_CODE = /^[A-Za-z0-9]{6,16}$/;
+
+/** Un enlace corto de TikTok: solo se puede abrir si el servidor lo resuelve (ver lib/tiktok-short.ts). */
+export type TikTokShort = { host: "vm.tiktok.com" | "vt.tiktok.com" | "www.tiktok.com"; code: string; shortUrl: string };
+
+function tiktokSong(user: string, id: string): Song {
+  const openUrl = `https://www.tiktok.com/@${user}/video/${id}`;
+  return {
+    provider: "tiktok",
+    kind: "video",
+    id,
+    key: `tiktok:video:${id}`,
+    // El reproductor oficial (/player/v1) es el que devuelve el propio oEmbed de TikTok; /embed/v2 es el anterior.
+    embedUrl: `${TIKTOK_EMBED_ORIGIN}/player/v1/${id}`,
+    openUrl,
+    oembedUrl: `${TIKTOK_EMBED_ORIGIN}/oembed?url=${encodeURIComponent(openUrl)}`,
+    handle: user,
+  };
+}
+
+/** tiktok.com/@usuario/video/<id> (o /photo/<id>) en tiktok.com, www. o m. */
+function parseTikTok(u: URL): Song | null {
+  if (!TIKTOK_HOSTS.has(u.hostname)) return null;
+  const parts = segments(u);
+  if (parts.length !== 3 || !TIKTOK_USER.test(parts[0]) || parts[1] !== "video" || !TIKTOK_ID.test(parts[2])) return null;
+  return tiktokSong(parts[0].slice(1), parts[2]);
+}
+
+/** Enlaces cortos: vm.tiktok.com/<código>, vt.tiktok.com/<código> y tiktok.com/t/<código>. */
+export function parseTikTokShort(raw: unknown): TikTokShort | null {
+  const u = strictUrl(raw);
+  if (!u) return null;
+  const parts = segments(u);
+  if (TIKTOK_SHORT_HOSTS.has(u.hostname)) {
+    if (parts.length !== 1 || !TIKTOK_CODE.test(parts[0])) return null;
+    const host = u.hostname as TikTokShort["host"];
+    return { host, code: parts[0], shortUrl: `https://${host}/${parts[0]}` };
+  }
+  if (TIKTOK_HOSTS.has(u.hostname) && parts.length === 2 && parts[0] === "t" && TIKTOK_CODE.test(parts[1])) {
+    return { host: "www.tiktok.com", code: parts[1], shortUrl: `https://www.tiktok.com/t/${parts[1]}` };
+  }
+  return null;
+}
+
 /**
- * Reconoce una canción incrustable de YouTube o Spotify, o devuelve null
+ * Reconoce un contenido incrustable de YouTube, Spotify o TikTok (video), o devuelve null
  * (cualquier otra plataforma, enlaces cortos como spotify.link, ids mal
  * formados…): en ese caso solo queda el enlace externo.
  */
 export function parseSong(raw: unknown): Song | null {
   const u = strictUrl(raw);
   if (!u) return null;
-  return parseYouTube(u) ?? parseSpotify(u);
+  return parseYouTube(u) ?? parseSpotify(u) ?? parseTikTok(u);
 }
 
 // ---------------------------------------------------------------- oEmbed

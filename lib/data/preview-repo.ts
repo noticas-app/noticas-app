@@ -145,12 +145,22 @@ function store(): Store {
   g.__noticasPreview ??= seedStore("demo");
   return g.__noticasPreview;
 }
-export function resetPreview(kind: "demo" | "empty") {
-  g.__noticasPreview = seedStore(kind);
+export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean } = {}) {
+  const fresh = seedStore(kind);
+  g.__noticasPreview = fresh;
+  // Solo pruebas: un enlace guardado antes de las reglas actuales (un puerto en un host de YouTube).
+  if (opts.legacyLink) {
+    const legacy = fresh.notes.find((x) => x.musicUrl?.startsWith("https://open.spotify.com/"));
+    if (legacy) legacy.musicUrl = LEGACY_LINK;
+  }
 }
+
+/** Un valor que la base acepta (`^https://`) pero `parseLink` ya no: puerto y usuario en un host de YouTube. */
+export const LEGACY_LINK = "https://usuario@www.youtube.com:8443/watch?v=dQw4w9WgXcQ";
 
 const deny = () => { throw new RepoError("forbidden", "Esa notica no es tuya o ya no existe."); };
 /** El mismo texto que lanza la base (notes_before_write). */
+// (sigue diciendo «canción» como la base: no hay migración; el campo ya guarda cualquier enlace)
 const DELIVERED_LOCKED = "Una notica ya entregada solo permite cambiar su texto y su canción.";
 const INVALID_INVITE = "Esa invitación ya no sirve. Pide una nueva.";
 
@@ -488,7 +498,7 @@ export class PreviewRepo implements Repo {
       if (!n || n.authorId !== me) deny();
       const target = n!;
       const alreadyDelivered = target.status === "sent" && target.deliveredAt && new Date(target.deliveredAt) <= now;
-      // Como el trigger: ya entregada, solo el texto y la canción cambian.
+      // Como el trigger: ya entregada, solo el texto y el enlace cambian.
       if (alreadyDelivered && (
         target.paperColor !== input.paperColor || target.paperStyle !== input.paperStyle || target.kind !== input.kind
         || target.ink !== input.ink || target.stamp !== input.stamp || target.signed !== input.signed
@@ -536,9 +546,10 @@ export class PreviewRepo implements Repo {
       throw new RepoError("not found", "Esa notica no es tuya, todavía no llega o ya no existe.");
     }
     // Como el trigger: la marca solo se mueve si algo cambió de verdad.
-    if (n.content !== input.content || n.musicUrl !== input.musicUrl) n.editedAt = new Date().toISOString();
+    const musicUrl = input.musicUrl === undefined ? n.musicUrl : input.musicUrl;
+    if (n.content !== input.content || n.musicUrl !== musicUrl) n.editedAt = new Date().toISOString();
     n.content = input.content;
-    n.musicUrl = input.musicUrl;
+    n.musicUrl = musicUrl;
     n.updatedAt = new Date().toISOString();
     this.touch();
     return { editedAt: n.editedAt };

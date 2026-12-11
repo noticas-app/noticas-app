@@ -6,9 +6,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { saveNoteAction } from "@/app/actions";
-import { IconBack, IconClose, IconDraw, IconEye, IconMusic, IconPhoto } from "@/components/icons";
+import { IconBack, IconClose, IconDraw, IconEye, IconLink, IconPhoto } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
-import { SongHint } from "@/components/SongHint";
+import { LinkField } from "@/components/LinkField";
 import { PostageStamp, Signature } from "@/components/illustrations";
 import { paperClass } from "@/components/paper";
 import { SignaturePad } from "@/components/SignaturePad";
@@ -22,7 +22,7 @@ import {
   INK_LABEL, INKS, PAPER_COLOR_LABEL, PAPER_COLORS, PAPER_STYLE_LABEL, PAPER_STYLES, STAMP_LABEL, STAMPS,
   type Ink, type NoteKind, type PaperColor, type PaperStyle, type Stamp,
 } from "@/lib/types";
-import { isMusicUrl } from "@/lib/validation";
+import { isValidLink, linkProblem } from "@/lib/validation";
 import { DrawingPad } from "./DrawingPad";
 
 export type EditorInitial = {
@@ -160,13 +160,13 @@ export function NoteEditor({
     if (d.preset === "fecha") return d.date && d.time ? bogotaLocalToIso(d.date, d.time) : null;
     return presetToIso(d.preset);
   }, [d.preset, d.date, d.time]);
-  const musicInvalid = d.musicUrl.trim() !== "" && !isMusicUrl(d.musicUrl.trim());
+  const musicProblem = linkProblem(d.musicUrl);
 
   function submit(send: boolean) {
     setError(null);
     if (send && !d.content.trim()) { setError("Escribe algo antes de dejarla."); textarea.current?.focus(); return; }
     if (send && d.kind === "abre_cuando" && !d.envelopeTitle.trim()) { setError("Ponle un título al sobre: «Ábrelo cuando…»"); return; }
-    if (musicInvalid) { setError("Ese enlace no parece de Spotify, Apple Music, YouTube, Deezer o SoundCloud."); return; }
+    if (musicProblem) { setError(musicProblem); return; }
     if (send && scheduledIso && new Date(scheduledIso) <= new Date()) { setError("Esa hora ya pasó. Elige una más adelante o envíala ahora."); return; }
     if (!online) { toast("Por ahora estamos sin conexión. Tu notica queda guardada aquí y la puedes enviar cuando vuelva la señal."); return; }
 
@@ -296,7 +296,7 @@ export function NoteEditor({
                 signerName={me.displayName}
                 signaturePath={d.signed ? signature : null}
                 dateLabel={scheduledIso ? `Llegará ${formatWhen(scheduledIso)}` : "Llegará ahora"}
-                musicUrl={isMusicUrl(d.musicUrl.trim()) ? d.musicUrl.trim() : null}
+                musicUrl={isValidLink(d.musicUrl.trim()) ? d.musicUrl.trim() : null}
                 images={[
                   ...(photo ? [{ id: "p", url: photo.url, type: "photo" as const }] : []),
                   ...(drawing ? [{ id: "d", url: drawing, type: "drawing" as const }] : []),
@@ -458,7 +458,7 @@ export function NoteEditor({
           <div className="flex flex-wrap gap-2">
             <ToolButton onClick={() => fileInput.current?.click()} icon={<IconPhoto size={20} />} label={photo ? "Cambiar foto" : "Foto"} />
             <ToolButton onClick={() => setPanel(panel === "draw" ? null : "draw")} icon={<IconDraw size={20} />} label="Dibujo" pressed={panel === "draw"} />
-            <ToolButton onClick={() => setPanel(panel === "music" ? null : "music")} icon={<IconMusic size={20} />} label="Canción" pressed={panel === "music"} />
+            <ToolButton onClick={() => setPanel(panel === "music" ? null : "music")} icon={<IconLink size={20} />} label="Enlace" pressed={panel === "music"} />
           </div>
           <input
             ref={fileInput}
@@ -487,20 +487,7 @@ export function NoteEditor({
             </div>
           )}
           {panel === "music" && (
-            <label className="mt-4 block">
-              <span className="text-[0.92rem]">Enlace de la canción</span>
-              <input
-                type="url"
-                inputMode="url"
-                value={d.musicUrl}
-                onChange={(e) => set("musicUrl", e.target.value)}
-                placeholder="https://open.spotify.com/…"
-                aria-invalid={musicInvalid}
-                className="mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40 aria-invalid:border-terracota-ink"
-              />
-              {musicInvalid && <span className="mt-1 block text-[0.85rem] text-terracota-ink">Usa un enlace de Spotify, Apple Music, YouTube, Deezer o SoundCloud.</span>}
-              {!musicInvalid && <SongHint value={d.musicUrl} />}
-            </label>
+            <LinkField className="mt-4" value={d.musicUrl} onChange={(v) => set("musicUrl", v)} problem={musicProblem} testId="note-music" />
           )}
         </fieldset>
 

@@ -4,8 +4,10 @@ import { notFound } from "next/navigation";
 import { getRepo } from "@/lib/data";
 import { isPreviewMode } from "@/lib/env";
 import { readReceipt } from "@/lib/receipts";
-import { parseSong, type SongMeta } from "@/lib/song";
+import { classifyLink } from "@/lib/link";
+import type { Song, SongMeta } from "@/lib/song";
 import { fetchSongMeta, previewSongMeta } from "@/lib/song-meta";
+import { resolveTikTokShort } from "@/lib/tiktok-short";
 import { formatLongDate, formatTime, formatWhen } from "@/lib/time";
 import { OtherSpaceNotice } from "@/components/OtherSpaceNotice";
 import { prefersHand } from "@/components/paper";
@@ -31,24 +33,34 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
   const partner = viewer.partner?.displayName ?? "la otra persona";
   const when = note.deliveredAt ?? note.createdAt;
   const pending = mine && note.status === "sent" && note.deliveredAt && new Date(note.deliveredAt) > new Date();
-  // Ya llegó a la otra persona: desde aquí solo cambian el texto y la canción.
+  // Ya llegó a la otra persona: desde aquí solo cambian el texto y el enlace.
   const delivered = note.status === "sent" && !!note.deliveredAt && new Date(note.deliveredAt) <= new Date();
 
-  // Título y portada de la canción: no se espera aquí (la nota se pinta ya y la tarjeta se completa
-  // cuando oEmbed responde). No se consulta nada en vista previa (salvo que se pida para revisar la
+  // Tarjeta del enlace: canciones y TikTok se reproducen en la notica; el resto es una tarjeta sin red.
+  // La página SÍ espera una cosa: un enlace corto de TikTok se resuelve aquí, en el servidor, antes de pintar
+  // (una consulta con tope de 2 s; si sale bien se guarda un día, y si falla la tarjeta queda como enlace).
+  // Lo demás no se espera: título y portada de una canción llegan después con oEmbed y completan la tarjeta
+  // sin bloquear la nota. TikTok no consulta oEmbed (no devuelve título, autor ni portada de un video: el
+  // @usuario sale de la dirección). En vista previa no se consulta nada (salvo que se pida para revisar la
   // portada) ni para un sobre «Ábrelo cuando…» que todavía no se puede abrir.
-  const song = note.musicUrl ? parseSong(note.musicUrl) : null;
+  const info = note.musicUrl ? classifyLink(note.musicUrl) : null;
   const sealed = !mine && note.kind === "abre_cuando" && !note.isRead;
-  let songMeta: Promise<SongMeta | null> | undefined;
+  const live = !isPreviewMode() || process.env.NOTICAS_PREVIEW_SONG_META === "1";
+  let song: Song | null = null;
+  if (info?.kind === "song") song = info.song;
+  else if (info?.kind === "tiktok-short" && !sealed && live) song = await resolveTikTokShort(info.short);
+  let linkPreview: { song: Song; meta: Promise<SongMeta | null> } | undefined;
   if (song) {
-    if (sealed) songMeta = Promise.resolve(null);
+    let meta: Promise<SongMeta | null>;
+    if (sealed || song.provider === "tiktok") meta = Promise.resolve(null);
     else if (isPreviewMode()) {
       // Cookie solo de pruebas: simula oEmbed lento (ver tests/e2e/cancion.spec.ts).
       const delay = Number((await cookies()).get("noticas_preview_song_delay")?.value);
-      songMeta = Number.isFinite(delay) && delay > 0
+      meta = Number.isFinite(delay) && delay > 0
         ? previewSongMeta(song, delay)
-        : process.env.NOTICAS_PREVIEW_SONG_META === "1" ? fetchSongMeta(song) : Promise.resolve(null);
-    } else songMeta = fetchSongMeta(song);
+        : live ? fetchSongMeta(song) : Promise.resolve(null);
+    } else meta = fetchSongMeta(song);
+    linkPreview = { song, meta };
   }
 
   return (
@@ -58,7 +70,7 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
       delivered={delivered}
       spaceId={viewer.spaceId}
       receipt={mine ? readReceipt(note, viewer.me.id) : null}
-      songMeta={songMeta}
+      linkPreview={linkPreview}
       paused={viewer.space.paused}
       hand={prefersHand(viewer, note.content)}
       signerName={mine ? viewer.me.displayName : partner}

@@ -15,6 +15,15 @@ const STUBS = {
     export const notifyOnce = async (...a) => { globalThis.fake.pushes.push(['once', ...a]); };`,
   '../space-cookies': `export const readActiveSpace = async () => globalThis.fake.cookie;`,
   './env': `export const isPreviewMode = () => false;`,
+  // Como unstable_cache: guarda lo que sale bien y no guarda lo que lanza.
+  'next/cache': `export const unstable_cache = (fn, keyParts) => async (...args) => {
+      const store = (globalThis.__cacheStore ??= new Map());
+      const key = JSON.stringify([keyParts, args]);
+      if (store.has(key)) return store.get(key);
+      const value = await fn(...args);
+      store.set(key, value);
+      return value;
+    };`,
   'web-push': `export const setVapidDetails = () => {};
     export const sendNotification = async (sub, payload, options) => { globalThis.fake.sent.push({ endpoint: sub.endpoint, options }); };`,
 };
@@ -53,7 +62,9 @@ const { isPushEndpoint } = await import('../../lib/push-endpoint.ts');
 const { authorizedCron } = await import('../../lib/cron-auth.ts');
 const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
-const { parseSong, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN } = await import('../../lib/song.ts');
+const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN, TIKTOK_EMBED_ORIGIN } = await import('../../lib/song.ts');
+const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
+const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok-short.ts');
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
@@ -352,13 +363,25 @@ test('editar: valida el texto y la canción con los mismos límites que al crear
   assert.equal(noteEditSchema.parse(edit({ content: 'x'.repeat(4000) })).content.length, 4000);
   assert.throws(() => noteEditSchema.parse(edit({ content: 'x'.repeat(4001) })), /muy larga/);
   assert.throws(() => noteEditSchema.parse(edit({ content: '   \n ' })), /Escribe algo/);
-  for (const url of ['http://open.spotify.com/x', 'https://ejemplo.test/cancion', 'javascript:alert(1)', 'no es un enlace']) {
-    assert.throws(() => noteEditSchema.parse(edit({ musicUrl: url })), /no parece de Spotify/, url);
+  // El motivo concreto sale de linkProblem: el mismo texto que muestran los formularios.
+  for (const [url, reason] of [
+    ['http://open.spotify.com/x', LINK_PROBLEMS.http], ['javascript:alert(1)', LINK_PROBLEMS.noHttps], ['no es un enlace', LINK_PROBLEMS.spaces],
+    ['https://127.0.0.1/x', LINK_PROBLEMS.forbiddenAddress], ['https://ejemplo', LINK_PROBLEMS.badDomain], ['www.tiktok.com/@a/video/1', LINK_PROBLEMS.bareWww],
+    [`https://ejemplo.com/${'a'.repeat(500)}`, LINK_PROBLEMS.tooLong],
+  ]) {
+    assert.throws(() => noteEditSchema.parse(edit({ musicUrl: url })), (e) => e.issues.some((i) => i.message === reason), url);
   }
+  // Cualquier https público vale, no solo música.
+  assert.equal(noteEditSchema.parse(edit({ musicUrl: 'https://ejemplo.test/cancion' })).musicUrl, 'https://ejemplo.test/cancion');
   assert.throws(() => noteEditSchema.parse(edit({ id: 'no-uuid' })));
   assert.throws(() => noteEditSchema.parse(edit({ spaceId: undefined })));
   // Nada más pasa por aquí: lo demás de la notica no es editable.
   assert.deepEqual(Object.keys(noteEditSchema.parse({ ...edit(), paperColor: 'rosa', ink: 'azul', scheduledAt: '2030-01-01T00:00:00Z' })).sort(), ['content', 'id', 'musicUrl', 'spaceId']);
+  // Un enlace antiguo sin tocar: `keepLink` deja el enlace como está (musicUrl: undefined = sin cambio).
+  const kept = noteEditSchema.parse(edit({ keepLink: true }));
+  assert.equal(kept.musicUrl, undefined);
+  assert.equal('keepLink' in kept, false);
+  assert.equal(noteEditSchema.parse(edit({ keepLink: false, musicUrl: 'https://ejemplo.com/' })).musicUrl, 'https://ejemplo.com/');
   // Y crear sigue aceptando la misma canción.
   assert.equal(noteInputSchema.safeParse({ spaceId: U, content: 'x', paperColor: 'rosa', paperStyle: 'carta', kind: 'notica', musicUrl: 'https://youtu.be/abc', send: true }).success, true);
 });
@@ -375,6 +398,18 @@ test('repo: editar solo toca el texto y la canción de una notica propia, entreg
   }
   assert.ok(q.filters.some(([op, c]) => op === 'lte' && c === 'delivered_at'), 'solo si ya llegó');
   assert.equal(client.tables.notes.find((n) => n.id === 'nota-b').content, 'Corregida');
+});
+
+test('repo: editar con un enlace antiguo sin tocar manda solo el texto (no reenvía music_url)', async () => {
+  const client = world();
+  const repo = await SupabaseRepo.create();
+  await repo.editNote({ spaceId: B, id: 'nota-b', content: 'Solo el texto', musicUrl: undefined });
+  const q = client.log.find((x) => x.table === 'notes' && x.op === 'update');
+  assert.deepEqual(q.payload, { content: 'Solo el texto' }, 'sin music_url');
+  // Y quitar el enlace sigue siendo null explícito.
+  client.log.length = 0;
+  await repo.editNote({ spaceId: B, id: 'nota-b', content: 'Sin enlace', musicUrl: null });
+  assert.deepEqual(client.log.find((x) => x.table === 'notes' && x.op === 'update').payload, { content: 'Sin enlace', music_url: null });
 });
 
 test('repo: editar no alcanza lo ajeno, lo de otro espacio, lo que no llegó ni lo de otra sesión', async () => {
@@ -747,14 +782,15 @@ test('canción: next.config.ts deja pasar justo lo que la validación acepta', (
   }
   assert.match(config, /remotePatterns: \[/);
   assert.equal((config.match(/protocol: "https"/g) ?? []).length, Object.values(THUMBNAIL_RULES).flat().length, 'todas por https');
-  // Los marcos permitidos son exactamente los dos reproductores, y los iframes salen de esos mismos orígenes.
-  assert.ok(config.includes(`const PLAYER_ORIGINS = ["${YOUTUBE_EMBED_ORIGIN}", "${SPOTIFY_EMBED_ORIGIN}"];`));
+  // Los marcos permitidos son exactamente los tres reproductores, y los iframes salen de esos mismos orígenes.
+  assert.ok(config.includes(`const PLAYER_ORIGINS = ["${YOUTUBE_EMBED_ORIGIN}", "${SPOTIFY_EMBED_ORIGIN}", "${TIKTOK_EMBED_ORIGIN}"];`));
   assert.ok(config.includes('`frame-src ${PLAYER_ORIGINS.join(" ")}`'));
   assert.equal((config.match(/frame-src/g) ?? []).length, 1);
   assert.match(config, /"Referrer-Policy", value: "no-referrer"/, 'la política del sitio sigue cerrada; el iframe la relaja solo para sí');
   for (const url of [`https://youtu.be/${YT}`, `https://www.youtube.com/playlist?list=${YT_LIST}`, `https://open.spotify.com/track/${SP}`]) {
     assert.ok([YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN].some((o) => parseSong(url).embedUrl.startsWith(`${o}/embed/`)), url);
   }
+  assert.ok(parseSong('https://www.tiktok.com/@alguien/video/7000000000000000001').embedUrl.startsWith(`${TIKTOK_EMBED_ORIGIN}/player/v1/`));
 });
 
 test('canción: fetchSongMeta usa solo la URL derivada, con tiempo, caché y sin redirecciones', async () => {
@@ -879,4 +915,369 @@ test('canción: fetchSongMeta corta el cuerpo por trozos al pasar el tope, sin c
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+
+// ---------------------------------------------------------------- Enlaces y TikTok
+
+const TT_ID = '6718335390845095173';
+
+test('enlace: cualquier https público vale, con una sola validación estricta', () => {
+  for (const url of [
+    'https://www.instagram.com/reel/Cxyz123/', 'https://ejemplo.test/cancion', 'https://sub.dominio.co/a?b=1#c',
+    '  https://open.spotify.com/track/1  ', 'https://xn--bcher-kva.example/', 'https://HTTPS.Ejemplo.COM/x', 'https://ejemplo.com:443/x',
+  ]) {
+    assert.ok(parseLink(url), url);
+    assert.equal(isValidLink(url), true, url);
+  }
+  const bad = [
+    'http://ejemplo.com/', 'javascript:alert(1)', 'data:text/html,<b>x</b>', 'ftp://ejemplo.com', '//ejemplo.com', 'ejemplo.com', '',
+    'https://usuario@ejemplo.com/', 'https://usuario:clave@ejemplo.com/', 'https://@ejemplo.com/', 'https://ejemplo.com@evil.com/',
+    'https://ejemplo.com:8443/', 'https://ejemplo.com:80/',
+    'https://127.0.0.1/', 'https://10.0.0.1/x', 'https://2130706433/', 'https://0x7f.1/', 'https://[::1]/', 'https://[2001:db8::1]/',
+    'https://localhost/', 'https://app.localhost/', 'https://impresora.local/', 'https://api.internal/', 'https://router.lan/',
+    'https://ejemplo/', 'https://intranet/', 'https://ejemplo.com./', 'https://-malo.com/', 'https://a..com/', 'https://ejemplo.c/',
+    'https://ejemplo.com/a b', 'https://ejemplo.com/\tx', 'https://ejemplo.com/\nx', 'https://ejemplo.com/\u0000', 'https://ejemplo.com/\u202Efdp',
+    'https://ejemplo.com\\@evil.com/', 'https://ejem plo.com/', `https://ejemplo.com/${'a'.repeat(500)}`,
+  ];
+  for (const url of bad) assert.equal(isValidLink(url), false, JSON.stringify(url));
+  assert.equal(isValidLink(null), false);
+  assert.equal(isValidLink(42), false);
+  // Justo en el límite.
+  const edge = `https://ejemplo.com/${'a'.repeat(500 - 'https://ejemplo.com/'.length)}`;
+  assert.equal(edge.length, 500);
+  assert.equal(isValidLink(edge), true);
+  assert.equal(isValidLink(`${edge}a`), false);
+});
+
+test('enlace: un dominio internacional parecido a otro se muestra como xn--, nunca como el sitio que imita', () => {
+  const lookalike = 'https://аpple.com/id'; // «а» cirílica
+  const info = describeLink(lookalike);
+  assert.ok(info, 'es un enlace válido');
+  assert.match(info.host, /^xn--/);
+  assert.equal(info.label, null, 'no se hace pasar por Apple ni por nadie');
+  assert.equal(hostLabel('www.instagram.com.evil.com'), null);
+  assert.equal(hostLabel('notinstagram.com'), null);
+});
+
+test('enlace: nombres amables de hosts conocidos y ruta recortada', () => {
+  assert.equal(hostLabel('www.instagram.com'), 'Instagram');
+  assert.equal(hostLabel('instagram.com'), 'Instagram');
+  assert.equal(hostLabel('m.facebook.com'), 'Facebook');
+  assert.equal(hostLabel('fb.watch'), null, 'los acortadores no tienen nombre amable');
+  for (const short of ['t.co', 'pin.it', 'spotify.link', 'deezer.page.link', 'www.deezer.page.link']) assert.equal(hostLabel(short), null, short);
+  assert.equal(hostLabel('twitter.com'), 'X');
+  assert.equal(hostLabel('x.com'), 'X');
+  assert.equal(hostLabel('www.pinterest.com'), 'Pinterest');
+  assert.equal(hostLabel('music.apple.com'), 'Apple Music');
+  assert.equal(hostLabel('www.deezer.com'), 'Deezer');
+  assert.equal(hostLabel('soundcloud.com'), 'SoundCloud');
+  assert.equal(hostLabel('ejemplo.com'), null);
+  assert.deepEqual(describeLink('https://www.instagram.com/reel/Cxyz123/?igsh=abc'), { host: 'www.instagram.com', label: 'Instagram', path: '/reel/…' });
+  assert.deepEqual(describeLink('https://ejemplo.com/articulo'), { host: 'ejemplo.com', label: null, path: '/articulo' });
+  assert.deepEqual(describeLink('https://ejemplo.com/'), { host: 'ejemplo.com', label: null, path: '' });
+  assert.equal(describeLink('https://ejemplo.com/' + 'x'.repeat(60)).path, `/${'x'.repeat(19)}…`);
+  assert.equal(describeLink('http://ejemplo.com/'), null);
+});
+
+test('enlace: la marca de la lista es nota musical solo para música', () => {
+  assert.equal(linkMarkKind('https://open.spotify.com/track/1'), 'song');
+  assert.equal(linkMarkKind(`https://youtu.be/${TT_ID.slice(0, 11)}`), 'song');
+  assert.equal(linkMarkKind(`https://www.tiktok.com/@alguien/video/${TT_ID}`), 'link');
+  assert.equal(linkMarkKind('https://www.instagram.com/reel/abc/'), 'link');
+  assert.equal(linkMarkKind('https://ejemplo.com/'), 'link');
+  // Un valor guardado que ya no pasa la validación no se marca.
+  for (const legacy of ['https://usuario@www.youtube.com:8443/watch?v=abc', 'https://www.youtube.com:8443/watch?v=abc', 'http://ejemplo.com/', 'https://localhost/x']) assert.equal(linkMarkKind(legacy), null, legacy);
+});
+
+test('TikTok: todas las formas del video se reconocen y todo sale de www.tiktok.com y del id', () => {
+  for (const host of ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com']) {
+    const song = parseSong(`https://${host}/@alguien/video/${TT_ID}?is_from_webapp=1&sender_device=pc#x`);
+    assert.ok(song, host);
+    assert.equal(song.provider, 'tiktok');
+    assert.equal(song.key, `tiktok:video:${TT_ID}`);
+    assert.equal(song.embedUrl, `https://www.tiktok.com/player/v1/${TT_ID}`);
+    assert.equal(song.openUrl, `https://www.tiktok.com/@alguien/video/${TT_ID}`);
+    assert.equal(song.oembedUrl, `https://www.tiktok.com/oembed?url=${encodeURIComponent(`https://www.tiktok.com/@alguien/video/${TT_ID}`)}`);
+    assert.equal(song.handle, 'alguien');
+    for (const text of [song.embedUrl, song.openUrl, song.oembedUrl]) assert.equal(new URL(text).host, 'www.tiktok.com');
+  }
+  // Usuarios con puntos, guiones bajos y números.
+  assert.equal(parseSong(`https://www.tiktok.com/@a.b_c9/video/${TT_ID}`).handle, 'a.b_c9');
+  // El reproductor no depende de nada que escriba la persona más allá del id.
+  assert.equal(parseSong(`https://www.tiktok.com/@alguien/video/${TT_ID}?x=https://evil.example/`).embedUrl, `https://www.tiktok.com/player/v1/${TT_ID}`);
+  assert.equal(classifyLink(`https://www.tiktok.com/@alguien/video/${TT_ID}`).kind, 'song');
+  assert.deepEqual(THUMBNAIL_RULES.tiktok, [], 'sin portadas de TikTok');
+});
+
+test('TikTok: lo parecido a TikTok no se reconoce', () => {
+  for (const url of [
+    `https://tiktok.com.evil.com/@alguien/video/${TT_ID}`, `https://www.tiktok.com.evil.com/@alguien/video/${TT_ID}`,
+    `https://eviltiktok.com/@alguien/video/${TT_ID}`, `https://tiktok.evil.com/@alguien/video/${TT_ID}`, `https://evil.com/tiktok.com/@alguien/video/${TT_ID}`,
+    `http://www.tiktok.com/@alguien/video/${TT_ID}`, `https://usuario@www.tiktok.com/@alguien/video/${TT_ID}`, `https://www.tiktok.com:8443/@alguien/video/${TT_ID}`,
+    `https://www.tiktok.com/@alguien/video/${TT_ID}a`, 'https://www.tiktok.com/@alguien/video/123', `https://www.tiktok.com/@alguien/video/${'9'.repeat(30)}`,
+    `https://www.tiktok.com/@/video/${TT_ID}`, `https://www.tiktok.com/@${'a'.repeat(30)}/video/${TT_ID}`,
+    `https://www.tiktok.com/@a"b/video/${TT_ID}`, `https://www.tiktok.com/@a%22b/video/${TT_ID}`, `https://www.tiktok.com/@a<b>/video/${TT_ID}`, `https://www.tiktok.com/@a b/video/${TT_ID}`,
+    `https://www.tiktok.com/alguien/video/${TT_ID}`, `https://www.tiktok.com/@alguien/live/${TT_ID}`, `https://www.tiktok.com/@alguien/photo/${TT_ID}`, `https://m.tiktok.com/@alguien/photo/${TT_ID}`, 'https://www.tiktok.com/@alguien', 'https://www.tiktok.com/',
+    `https://www.tiktok.com/embed/v2/${TT_ID}`, `https://vm.tiktok.com/@alguien/video/${TT_ID}`,
+  ]) {
+    assert.equal(parseSong(url), null, url);
+  }
+});
+
+test('TikTok: enlaces cortos tiktok.com/t, vm. y vt.', () => {
+  const ok = [
+    ['https://vm.tiktok.com/ZMabcdefg/', 'vm.tiktok.com', 'ZMabcdefg'],
+    ['https://vt.tiktok.com/ZSabc123/?x=1', 'vt.tiktok.com', 'ZSabc123'],
+    ['https://www.tiktok.com/t/ZTabcdef12/', 'www.tiktok.com', 'ZTabcdef12'],
+    ['https://tiktok.com/t/ZTabcdef12', 'www.tiktok.com', 'ZTabcdef12'],
+  ];
+  for (const [url, host, code] of ok) {
+    const short = parseTikTokShort(url);
+    assert.ok(short, url);
+    assert.equal(short.host, host);
+    assert.equal(short.code, code);
+    assert.equal(short.shortUrl, host === 'www.tiktok.com' ? `https://www.tiktok.com/t/${code}` : `https://${host}/${code}`);
+    assert.equal(parseSong(url), null, 'un enlace corto no se incrusta hasta resolverlo');
+    assert.equal(classifyLink(url).kind, 'tiktok-short');
+  }
+  for (const url of [
+    'https://vm.tiktok.com.evil.com/ZMabcdefg/', 'https://evil.com/vm.tiktok.com/ZMabcdefg', 'https://vm.tiktok.com/', 'https://vm.tiktok.com/abc',
+    'https://vm.tiktok.com/ZMabc/def', 'https://vm.tiktok.com/Z%20Mabcdef', `https://vm.tiktok.com/${'a'.repeat(40)}`, 'http://vm.tiktok.com/ZMabcdefg',
+    'https://www.tiktok.com/t/', 'https://www.tiktok.com/t/ab', 'https://www.tiktok.com/x/ZTabcdef12', 'https://vm.tiktok.com:8080/ZMabcdefg',
+  ]) {
+    assert.equal(parseTikTokShort(url), null, url);
+  }
+});
+
+const shortOf = (url) => parseTikTokShort(url);
+const redirect = (location, status = 302) => async () => new Response(null, { status, headers: location === undefined ? {} : { location } });
+
+test('TikTok corto: una sola consulta al host fijo, sin seguir redirecciones, y solo acepta un video de tiktok.com', async () => {
+  const short = shortOf('https://vm.tiktok.com/ZMabcdefg/?evil=https://evil.example/');
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const respond = (fn) => async (url, options) => { calls.push({ url, options }); return fn(url, options); };
+  try {
+    globalThis.fetch = respond(redirect(`https://www.tiktok.com/@alguien/video/${TT_ID}?_r=1&u_code=x`));
+    const song = await lookupTikTokShort(short);
+    assert.equal(song.provider, 'tiktok');
+    assert.equal(song.key, `tiktok:video:${TT_ID}`);
+    assert.equal(calls.length, 1, 'una sola consulta');
+    assert.equal(calls[0].url, 'https://vm.tiktok.com/ZMabcdefg');
+    assert.equal(calls[0].options.redirect, 'manual');
+    assert.ok(calls[0].options.signal instanceof AbortSignal);
+    assert.deepEqual(await resolveTikTokShort(short), song);
+
+    // Otra forma del video (m.tiktok.com) también sale del host canónico.
+    calls.length = 0;
+    globalThis.fetch = respond(redirect(`https://m.tiktok.com/@otra.persona/video/${TT_ID}`));
+    const other = await lookupTikTokShort(short);
+    assert.equal(other.handle, 'otra.persona');
+    assert.equal(new URL(other.embedUrl).host, 'www.tiktok.com');
+
+    // Una Location larga (seguimiento de «compartir») no impide resolver: solo cuentan origen y ruta.
+    calls.length = 0;
+    const long = `https://www.tiktok.com/@alguien/video/${TT_ID}?${'a'.repeat(1500)}#${'b'.repeat(100)}`;
+    assert.ok(long.length > 1500);
+    globalThis.fetch = respond(redirect(long));
+    assert.equal((await lookupTikTokShort(short)).key, `tiktok:video:${TT_ID}`);
+
+    // Respuesta definitiva que no es un video: null (otro host, la portada, otra página, otro corto, http, 404).
+    for (const [name, handler] of [
+      ['otro host', redirect(`https://evil.example/@alguien/video/${TT_ID}`)],
+      ['host parecido', redirect(`https://tiktok.com.evil.com/@alguien/video/${TT_ID}`)],
+      ['portada de TikTok', redirect('https://www.tiktok.com/?_r=1')],
+      ['http', redirect(`http://www.tiktok.com/@alguien/video/${TT_ID}`)],
+      ['bucle a otro corto', redirect('https://vm.tiktok.com/ZMotro1234')],
+      ['Location relativo (se queda en el host corto)', redirect(`/@otra.persona/video/${TT_ID}`)],
+      ['bucle a sí mismo', redirect('https://vm.tiktok.com/ZMabcdefg')],
+      ['javascript', redirect('javascript:alert(1)')],
+      ['foto', redirect(`https://www.tiktok.com/@alguien/photo/${TT_ID}`)],
+      ['404', async () => new Response('no', { status: 404 })],
+    ]) {
+      calls.length = 0;
+      globalThis.fetch = respond(handler);
+      assert.equal(await lookupTikTokShort(short), null, name);
+      assert.equal(calls.length, 1, `${name}: nunca una segunda consulta`);
+    }
+
+    // Lo que no es una respuesta clara LANZA (no es «no hay video», es «no sabemos»): sin Location, Location enorme
+    // o inválido, 200 (captcha, página de bloqueo), 403, 429 y 5xx.
+    for (const [name, handler] of [
+      ['sin Location', redirect(undefined)],
+      ['Location enorme', redirect(`https://www.tiktok.com/@alguien/video/${TT_ID}?${'a'.repeat(9000)}`)],
+      ['Location inválido', redirect('http://[')],
+      ['200', async () => new Response('<html>captcha</html>', { status: 200 })],
+      ['403', async () => new Response('no', { status: 403 })],
+      ['429', async () => new Response('no', { status: 429 })],
+      ['503', async () => new Response('no', { status: 503 })],
+    ]) {
+      calls.length = 0;
+      globalThis.fetch = respond(handler);
+      await assert.rejects(lookupTikTokShort(short), name);
+      assert.equal(calls.length, 1, `${name}: una sola consulta`);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('TikTok corto: solo se guarda en caché un video resuelto; lo demás se vuelve a consultar y resolve nunca lanza', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  const answer = (handler) => { globalThis.fetch = async (...a) => { calls += 1; return handler(...a); }; };
+  try {
+    // Un video resuelto: una sola consulta, aunque se pida dos veces.
+    globalThis.__cacheStore?.clear();
+    const ok = shortOf('https://vm.tiktok.com/ZMcached01');
+    answer(redirect(`https://www.tiktok.com/@alguien/video/${TT_ID}?_r=1`));
+    const first = await resolveTikTokShort(ok);
+    assert.equal(first.key, `tiktok:video:${TT_ID}`);
+    assert.deepEqual(await resolveTikTokShort(ok), first);
+    assert.equal(calls, 1, 'el video resuelto se guarda');
+
+    // Todo lo demás (no es un video, 403, captcha, 429, 5xx, sin red, tiempo agotado) devuelve null sin guardarse:
+    // la siguiente vez se vuelve a preguntar, y nunca lanza.
+    const other = shortOf('https://vt.tiktok.com/ZSnotcached');
+    for (const [name, handler] of [
+      ['portada', redirect('https://www.tiktok.com/?_r=1')],
+      ['403', async () => new Response('x', { status: 403 })],
+      ['captcha', async () => new Response('<html>captcha</html>', { status: 200 })],
+      ['429', async () => new Response('x', { status: 429 })],
+      ['503', async () => new Response('x', { status: 503 })],
+      ['sin Location', redirect(undefined)],
+      ['sin red', async () => { throw new TypeError('fetch failed'); }],
+    ]) {
+      calls = 0;
+      answer(handler);
+      assert.equal(await resolveTikTokShort(other), null, name);
+      assert.equal(await resolveTikTokShort(other), null, name);
+      assert.equal(calls, 2, `${name}: no se guarda en caché`);
+    }
+
+    const slow = shortOf('https://www.tiktok.com/t/ZTslow1234');
+    globalThis.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    });
+    const started = Date.now();
+    assert.equal(await resolveTikTokShort(slow), null, 'tiempo agotado');
+    const waited = Date.now() - started;
+    assert.ok(waited >= 1500 && waited < 3500, `espera unos 2 s (${waited} ms)`);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.__cacheStore?.clear();
+  }
+});
+
+test('TikTok oEmbed: la respuesta real no trae título (sin datos), y si los trae se limpian', () => {
+  const song = parseSong(`https://www.tiktok.com/@scout2015/video/${TT_ID}`);
+  // Forma real verificada contra https://www.tiktok.com/oembed: sin title, author_name ni thumbnail_url.
+  const real = {
+    version: '1.0', type: 'video', width: '325', height: '578',
+    html: `<iframe height="578" width="325" src="https://www.tiktok.com/player/v1/${TT_ID}?embed_from=oembed"></iframe>`,
+    provider_url: 'https://www.tiktok.com', provider_name: 'TikTok', embed_product_id: TT_ID, embed_type: 'video',
+  };
+  assert.equal(validateOembed(real, song), null);
+  const meta = validateOembed({ ...real, title: 'Un\u0007 video\n bonito', author_name: 'scout2015', thumbnail_url: 'https://p16.tiktokcdn.com/x.jpg' }, song);
+  assert.equal(meta.title, 'Un video bonito');
+  assert.equal(meta.author, 'scout2015');
+  assert.equal(meta.thumbnail, null, 'nunca portada de TikTok');
+  assert.equal(validateOembed('x', song), null);
+  assert.equal(validateOembed(null, song), null);
+});
+
+test('enlace: cada rechazo trae su motivo, y lo que vale no trae ninguno', () => {
+  const cases = [
+    ['', null], ['   ', null], ['https://ejemplo.com/a', null], [' https://ejemplo.com/a ', null],
+    ['ejemplo.com/a', LINK_PROBLEMS.noHttps], ['javascript:alert(1)', LINK_PROBLEMS.noHttps], ['data:text/html,x', LINK_PROBLEMS.noHttps],
+    ['www.tiktok.com/@a/video/1', LINK_PROBLEMS.bareWww], ['WWW.ejemplo.com', LINK_PROBLEMS.bareWww],
+    ['http://ejemplo.com/', LINK_PROBLEMS.http],
+    [`https://ejemplo.com/${'a'.repeat(500)}`, LINK_PROBLEMS.tooLong], ['x'.repeat(501), LINK_PROBLEMS.tooLong],
+    ['https://ejemplo.com/a b', LINK_PROBLEMS.spaces], ['mira esto', LINK_PROBLEMS.spaces],
+    ['https://ejemplo.com/‮fdp', LINK_PROBLEMS.characters], ['https://ejemplo.com/\u0000', LINK_PROBLEMS.characters],
+    ['https://127.0.0.1/', LINK_PROBLEMS.forbiddenAddress], ['https://2130706433/', LINK_PROBLEMS.forbiddenAddress], ['https://[::1]/', LINK_PROBLEMS.forbiddenAddress],
+    ['https://localhost/', LINK_PROBLEMS.forbiddenAddress], ['https://impresora.local/', LINK_PROBLEMS.forbiddenAddress],
+    ['https://usuario@ejemplo.com/', LINK_PROBLEMS.forbiddenAddress], ['https://ejemplo.com@evil.com/', LINK_PROBLEMS.forbiddenAddress],
+    ['https://ejemplo.com:8443/', LINK_PROBLEMS.forbiddenAddress],
+    ['https://ejemplo/', LINK_PROBLEMS.badDomain], ['https://-malo.com/', LINK_PROBLEMS.badDomain], ['https://a..com/', LINK_PROBLEMS.badDomain], ['https://ejemplo.c/', LINK_PROBLEMS.badDomain],
+  ];
+  for (const [value, expected] of cases) {
+    assert.equal(linkProblem(value), expected, JSON.stringify(value));
+    // Coherente con el validador: hay motivo si y solo si no vale (salvo vacío, que es «sin enlace»).
+    if (value.trim()) assert.equal(linkProblem(value) === null, isValidLink(value), `coherencia ${JSON.stringify(value)}`);
+  }
+  assert.equal(linkProblem(null), LINK_PROBLEMS.noHttps);
+});
+
+test('enlace: de un texto compartido se extrae el primer https:// sin la puntuación del final', () => {
+  for (const [text, link] of [
+    ['Mira esto https://vm.tiktok.com/ZMabcdefg/ ¡qué risa!', 'https://vm.tiktok.com/ZMabcdefg/'],
+    ['Mira esto https://vm.tiktok.com/ZMabcdefg/', 'https://vm.tiktok.com/ZMabcdefg/'],
+    ['(https://ejemplo.com/a).', 'https://ejemplo.com/a'],
+    ['Lee https://ejemplo.com/a, y luego https://otra.com/b', 'https://ejemplo.com/a'],
+    ['mira: https://ejemplo.com/a?x=1&y=2.', 'https://ejemplo.com/a?x=1&y=2'],
+    ['«https://ejemplo.com/a»', 'https://ejemplo.com/a'],
+    ['Escucha\nhttps://open.spotify.com/track/abc?si=1\nBesos', 'https://open.spotify.com/track/abc?si=1'],
+  ]) assert.equal(extractLink(text), link, text);
+  // Lo que ya es un enlace solo, o no trae ninguno, no se toca (se está escribiendo).
+  for (const same of ['https://ejemplo.com/a)', 'https://ejemplo.com/wiki/Foo_(bar)', 'https://', 'http://ejemplo.com/a', 'hola', '', 'www.ejemplo.com', 'ejemplo.com https://']) {
+    assert.equal(extractLink(same), same, same);
+  }
+});
+
+test('enlace: el host se divide para resaltar el dominio real, con sufijos de dos niveles', () => {
+  const cases = [
+    ['www.instagram.com', 'www.', 'instagram.com'],
+    ['instagram.com', '', 'instagram.com'],
+    ['accounts.google.com.verify-session.evil-example.xyz', 'accounts.google.com.verify-session.', 'evil-example.xyz'],
+    ['accounts.google.com.verify-session.com.evil.xyz', 'accounts.google.com.verify-session.com.', 'evil.xyz'],
+    ['www.bbc.co.uk', 'www.', 'bbc.co.uk'], ['bbc.co.uk', '', 'bbc.co.uk'], ['login.banco.com.co', 'login.', 'banco.com.co'],
+    ['a.b.tienda.com.br', 'a.b.', 'tienda.com.br'], ['x.com.ar', '', 'x.com.ar'], ['www.ejemplo.com.mx', 'www.', 'ejemplo.com.mx'],
+    ['xn--pple-43d.com', '', 'xn--pple-43d.com'], ['localhostish', '', 'localhostish'],
+  ];
+  for (const [host, prefix, domain] of cases) {
+    const parts = splitHost(host);
+    assert.deepEqual(parts, { prefix, domain }, host);
+    assert.equal(parts.prefix + parts.domain, host, 'nunca se pierde ni se recorta nada');
+  }
+});
+
+test('enlace: en alojamiento compartido se resalta el nombre elegido, no la plataforma', () => {
+  assert.deepEqual(splitHost('paypal-login.github.io'), { prefix: '', domain: 'paypal-login.github.io' });
+  assert.deepEqual(splitHost('cuenta.verificar.vercel.app'), { prefix: 'cuenta.', domain: 'verificar.vercel.app' });
+  assert.deepEqual(splitHost('www.github.io'), { prefix: '', domain: 'www.github.io' });
+});
+
+test('enlace: un esquema escrito «Https://» se guarda en minúsculas (la columna exige https:// en minúsculas)', () => {
+  const parsed = noteEditSchema.safeParse({
+    spaceId: '11111111-1111-4111-8111-111111111111', id: '22222222-2222-4222-8222-222222222222',
+    content: 'hola', musicUrl: '  HTTPS://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC  ',
+  });
+  assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+  assert.equal(parsed.data.musicUrl, 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC');
+  // Lo que no es https sigue rechazado, con mayúsculas o sin ellas.
+  assert.equal(noteEditSchema.safeParse({
+    spaceId: '11111111-1111-4111-8111-111111111111', id: '22222222-2222-4222-8222-222222222222',
+    content: 'hola', musicUrl: 'HTTP://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC',
+  }).success, false);
+});
+
+test('enlace: la ruta se muestra tal como está guardada, sin decodificar ni caracteres de dirección', () => {
+  const path = (url) => describeLink(url).path;
+  // Nada se decodifica: un %E2%80%AE (inversión de dirección), un %0A o un %2F se ven como texto.
+  assert.equal(path('https://ejemplo.com/a%E2%80%AEb'), '/a%E2%80%AEb');
+  assert.equal(path('https://ejemplo.com/a%0Ab/c'), '/a%0Ab/…');
+  assert.equal(path('https://ejemplo.com/https:%2F%2Fwww.paypal.com%2Flogin'), '/https:%2F%2Fwww.pay…');
+  assert.equal(path('https://ejemplo.com/%2F%2Fwww.paypal.com'), '/%2F%2Fwww.paypal.com');
+  assert.equal(path('https://ejemplo.com/https://www.paypal.com/login'), '/https:/…');
+  for (const url of ['https://ejemplo.com/a%E2%80%AEb', 'https://ejemplo.com/%0A%0D', 'https://ejemplo.com/%C2%80x', 'https://ejemplo.com/‮abc']) {
+    const info = describeLink(url);
+    if (!info) continue; // un carácter crudo de dirección ni siquiera pasa la validación
+    assert.doesNotMatch(info.path, /[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩﻿]/, url);
+    assert.ok(info.path.length <= 24, url);
+  }
+  assert.equal(describeLink('https://ejemplo.com/‮abc'), null);
+  // Sin decodificar también quiere decir sin romper: se recorta lo largo.
+  assert.ok(path(`https://ejemplo.com/${'%E2%80%AE'.repeat(30)}`).length <= 24);
 });

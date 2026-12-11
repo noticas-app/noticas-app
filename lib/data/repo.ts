@@ -45,7 +45,7 @@ export interface Repo {
 
   saveNote(input: NoteInput, files: UploadFile[]): Promise<{ id: string; deliveredAt: string | null }>;
   /**
-   * Cambia el texto y la canción de una notica propia ya entregada. La marca de
+   * Cambia el texto y el enlace de una notica propia ya entregada. La marca de
    * «editada» la pone la base; esto devuelve la fecha resultante.
    */
   editNote(input: NoteEditInput): Promise<{ editedAt: string | null }>;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INKS, STAMPS, NOTE_KINDS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
+import { isMusicUrl, linkProblem } from "./link";
 
 // Quita caracteres de control (salvo saltos de línea y tabulaciones),
 // normaliza Unicode y recorta. React ya escapa el HTML al renderizar;
@@ -13,35 +14,14 @@ export function cleanText(value: string): string {
     .trim();
 }
 
-// Un enlace válido no siempre se puede incrustar: lib/song.ts (`parseSong`) solo
-// reconoce videos y listas de YouTube y pistas, álbumes, listas, episodios,
-// podcasts y artistas de open.spotify.com. Lo demás (canales, búsquedas,
-// spotify.link, ids mal formados, Apple Music, Deezer, SoundCloud…) se acepta
-// aquí y se queda con el enlace externo de siempre. Es una brecha intencional.
-const MUSIC_HOSTS = [
-  "open.spotify.com",
-  "spotify.link",
-  "music.apple.com",
-  "www.youtube.com",
-  "youtube.com",
-  "music.youtube.com",
-  "m.youtube.com",
-  "youtu.be",
-  "www.deezer.com",
-  "deezer.com",
-  "deezer.page.link",
-  "soundcloud.com",
-  "on.soundcloud.com",
-];
-
-export function isMusicUrl(value: string): boolean {
-  try {
-    const u = new URL(value);
-    return u.protocol === "https:" && MUSIC_HOSTS.includes(u.hostname) && value.length <= 500;
-  } catch {
-    return false;
-  }
-}
+// Una notica puede llevar CUALQUIER enlace https (una canción, un TikTok, un
+// reel de Instagram, un artículo…), pero la columna sigue llamándose
+// `notes.music_url` (y `memories.song_url`): fue una canción al principio y
+// renombrarla no aporta nada. La base solo exige `^https://` y ≤ 500
+// caracteres; las reglas de verdad (host público, sin credenciales ni puerto,
+// sin IP ni localhost…) viven aquí, en `parseLink` (lib/link.ts), y no hace falta
+// migración. Ver docs/DECISIONS.md.
+export { isMusicUrl, isValidLink, linkProblem } from "./link";
 
 const optionalText = (max: number) =>
   z
@@ -53,13 +33,21 @@ const optionalText = (max: number) =>
     .optional()
     .transform((v) => v ?? null);
 
+// El enlace de la notica (columna `music_url`): cualquier https válido.
 const musicUrlSchema = z
   .string()
   .trim()
   .optional()
   .nullable()
-  .transform((v) => (v ? v : null))
-  .refine((v) => v === null || isMusicUrl(v), "Ese enlace no parece de Spotify, Apple Music, YouTube, Deezer o SoundCloud.");
+  // El esquema se guarda en minúsculas: el teclado del teléfono suele escribir «Https://» y la columna
+  // exige `^https://` (distingue mayúsculas), así que sin esto guardar fallaba con un error genérico.
+  .transform((v) => (v ? v.replace(/^https:\/\//i, "https://") : null))
+  // El motivo concreto (sin https, muy largo, espacios, dirección no permitida…) sale de `linkProblem`,
+  // el mismo que muestran los formularios.
+  .superRefine((v, ctx) => {
+    const problem = v === null ? null : linkProblem(v);
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+  });
 
 export const noteInputSchema = z
   .object({
@@ -90,15 +78,20 @@ export const noteInputSchema = z
  * Editar una notica ya entregada: solo el texto y la canción, con los mismos
  * límites que al crearla. Una notica enviada no puede quedar vacía.
  */
-export const noteEditSchema = z.object({
-  spaceId: z.uuid(),
-  id: z.uuid(),
-  content: z
-    .string()
-    .transform(cleanText)
-    .pipe(z.string().min(1, "Escribe algo antes de guardar.").max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
-  musicUrl: musicUrlSchema,
-});
+export const noteEditSchema = z
+  .object({
+    spaceId: z.uuid(),
+    id: z.uuid(),
+    content: z
+      .string()
+      .transform(cleanText)
+      .pipe(z.string().min(1, "Escribe algo antes de guardar.").max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
+    musicUrl: musicUrlSchema,
+    // Un enlace guardado antes de las reglas actuales puede no pasar la validación: si no se toca, el
+    // formulario manda `keepLink` y el enlace se deja como está (`musicUrl: undefined` = sin cambio).
+    keepLink: z.boolean().optional(),
+  })
+  .transform(({ keepLink, ...rest }) => (keepLink ? { ...rest, musicUrl: undefined as string | null | undefined } : rest));
 
 export const reactionSchema = z.enum(REACTIONS).nullable();
 

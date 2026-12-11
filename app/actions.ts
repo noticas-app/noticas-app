@@ -61,7 +61,7 @@ export async function saveNoteAction(formData: FormData): Promise<ActionResult<{
   }, "No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.");
 }
 
-/** Editar el texto y la canción de una notica propia que ya llegó. */
+/** Editar el texto y el enlace de una notica propia que ya llegó. */
 export async function editNoteAction(input: unknown): Promise<ActionResult<{ editedAt: string | null }>> {
   return run(async () => {
     const parsed = noteEditSchema.parse(input);

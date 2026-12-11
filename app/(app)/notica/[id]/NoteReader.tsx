@@ -12,7 +12,7 @@ import { Envelope } from "@/components/paper";
 import { ReadReceipt } from "@/components/ReadReceipt";
 import { useToast } from "@/components/Toast";
 import { feel } from "@/lib/feel";
-import type { SongMeta } from "@/lib/song";
+import type { Song, SongMeta } from "@/lib/song";
 import { editedLabel, type Receipt } from "@/lib/receipts";
 import { NoteInlineEditor } from "./NoteInlineEditor";
 import { REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type ReactionKind } from "@/lib/types";
@@ -39,15 +39,15 @@ const REACTION_PHRASE: Record<ReactionKind, string> = {
 };
 
 export function NoteReader({
-  note, mine, delivered, receipt, songMeta, spaceId, paused, hand, signerName, heading, dateLabel, partnerName,
+  note, mine, delivered, receipt, linkPreview, spaceId, paused, hand, signerName, heading, dateLabel, partnerName,
 }: {
   note: NoteDetail; mine: boolean;
-  /** Ya llegó a la otra persona (desde ahí solo se edita el texto y la canción). */
+  /** Ya llegó a la otra persona (desde ahí solo se edita el texto y el enlace). */
   delivered: boolean;
   /** Solo para quien la escribió: enviada o vista. */
   receipt: Receipt | null;
-  /** Título, autor y portada de la canción (consulta del servidor); solo si se puede incrustar. */
-  songMeta?: Promise<SongMeta | null>;
+  /** Lo que el servidor averigua del enlace para su tarjeta (ver NoteSheet). */
+  linkPreview?: { song: Song | null; meta: Promise<SongMeta | null> };
   spaceId: string;
   paused: boolean; hand: boolean; signerName: string; heading: string; dateLabel: string; partnerName: string;
 }) {
@@ -178,7 +178,7 @@ export function NoteReader({
               signaturePath={note.signaturePath}
               tape={!note.isRead && !mine}
               musicUrl={note.musicUrl}
-              songMeta={songMeta}
+              linkPreview={linkPreview}
               images={note.attachments}
             />
           </motion.div>
@@ -236,7 +236,7 @@ export function NoteReader({
             </Action>
           )}
           {!paused && note.status === "sent" && <Action href={`/recuerdos?desde=${note.id}`} icon={<IconMemories size={20} />}>Convertir en recuerdo</Action>}
-          {/* Ya entregada: edición en el sitio (texto y canción). Borrador o programada: el editor completo. */}
+          {/* Ya entregada: edición en el sitio (texto y enlace). Borrador o programada: el editor completo. */}
           {mine && !paused && delivered && <Action onClick={() => { setConfirmDelete(false); setEditing(true); }} icon={<IconPen size={20} />} testId="edit-note" buttonRef={editButton}>Editar</Action>}
           {mine && !paused && !delivered && <Action href={`/escribir?editar=${note.id}`} icon={<IconPen size={20} />} testId="edit-note">Editar</Action>}
           {mine && !paused && note.status === "sent" && (

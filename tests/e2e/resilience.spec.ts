@@ -92,11 +92,11 @@ test("19. manejo de errores", async ({ page }) => {
   await page.getByTestId("send-note").click();
   await expect(page.getByTestId("editor-error")).toContainText("Ponle un título al sobre");
 
-  await page.getByRole("button", { name: "Canción" }).click();
-  await page.getByPlaceholder("https://open.spotify.com/…").fill("https://ejemplo.com/cancion");
+  await page.getByRole("button", { name: "Enlace", exact: true }).click();
+  await page.getByTestId("note-music").fill("http://ejemplo.com/cancion");
   await page.getByTestId("envelope-title").fill("Cuando quieras");
   await page.getByTestId("send-note").click();
-  await expect(page.getByTestId("editor-error")).toContainText("Spotify");
+  await expect(page.getByTestId("editor-error")).toContainText("Debe empezar por https://");
   await expect(page.getByTestId("note-content")).toHaveValue("Un sobre");
 
   const res = await page.goto("/notica/00000000-0000-4000-8000-000000000000");

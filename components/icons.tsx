@@ -75,6 +75,13 @@ export const IconYouTube = ({ size, ...p }: P) => (
 export const IconSpotify = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><circle cx="12" cy="12" r="8.4" /><path d="M7.6 9.6c3.1-.9 6.4-.6 9 .9" /><path d="M8 12.6c2.6-.7 5.2-.5 7.5.8" /><path d="M8.6 15.4c2-.5 4-.3 5.8.6" /></svg>
 );
+// Enlace: dos eslabones de trazo suave.
+export const IconLink = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><path d="M10.4 13.6a3.6 3.6 0 0 0 5.1 0l3-3a3.6 3.6 0 0 0-5.1-5.1l-1.1 1.1" /><path d="M13.6 10.4a3.6 3.6 0 0 0-5.1 0l-3 3a3.6 3.6 0 0 0 5.1 5.1l1.1-1.1" /></svg>
+);
+export const IconTikTok = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><path d="M13.6 4.4v10.2a3.3 3.3 0 1 1-3.3-3.3" /><path d="M13.6 4.4c.3 2.3 1.9 3.8 4.2 4" /></svg>
+);
 export const IconSpark = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M12 4.2c.5 3.9 2.6 6.4 6.6 7.4-4 1-6.1 3.5-6.6 7.4-.5-3.9-2.6-6.4-6.6-7.4 4-1 6.1-3.5 6.6-7.4z" /></svg>
 );

@@ -396,10 +396,11 @@ export class SupabaseRepo implements Repo {
 
   async editNote(input: NoteEditInput) {
     const v = await this.requireSpace(input.spaceId);
-    // Solo el texto y la canción, y solo de una notica propia que ya llegó:
+    // Solo el texto y el enlace, y solo de una notica propia que ya llegó:
     // lo demás de una notica entregada no cambia. La base lo exige también y
-    // es quien pone `edited_at`.
-    const { data, error } = await this.sb.from("notes").update({ content: input.content, music_url: input.musicUrl })
+    // es quien pone `edited_at`. Sin `musicUrl` el enlace no se toca (ni se reenvía).
+    const patch = input.musicUrl === undefined ? { content: input.content } : { content: input.content, music_url: input.musicUrl };
+    const { data, error } = await this.sb.from("notes").update(patch)
       .eq("id", input.id).eq("space_id", v.spaceId).eq("author_id", v.me.id).eq("status", "sent")
       .lte("delivered_at", new Date().toISOString()).select("edited_at").maybeSingle();
     if (error) fail(error, "No pudimos guardar los cambios. Tu texto sigue aquí, inténtalo nuevamente.");

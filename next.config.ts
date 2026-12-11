@@ -2,9 +2,10 @@ import type { NextConfig } from "next";
 
 // Cabeceras de seguridad. La CSP permite solo el propio origen y el
 // proyecto de Supabase (REST, Auth, Realtime y Storage firmado). Los únicos
-// marcos permitidos son los reproductores de YouTube (sin cookies) y Spotify,
-// y solo se crean cuando la persona toca «Reproducir» en una notica.
-const PLAYER_ORIGINS = ["https://www.youtube-nocookie.com", "https://open.spotify.com"];
+// marcos permitidos son los reproductores de YouTube (sin cookies), Spotify y
+// TikTok (player/v1), y solo se crean cuando la persona toca «Reproducir» en una
+// notica. Los demás enlaces (Instagram, etc.) son tarjetas: nunca se incrustan.
+const PLAYER_ORIGINS = ["https://www.youtube-nocookie.com", "https://open.spotify.com", "https://www.tiktok.com"];
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const supabaseHost = supabaseUrl ? new URL(supabaseUrl).host : "";
 const isDev = process.env.NODE_ENV !== "production";

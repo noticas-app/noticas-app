@@ -2,7 +2,7 @@
 
 _Un poquito de nosotros._
 
-Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, con color de papel, foto, dibujo o canción, programadas para más tarde o guardadas en un sobre «Abre cuando…».
+Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, con color de papel, foto, dibujo o un enlace (canción, TikTok…), programadas para más tarde o guardadas en un sobre «Abre cuando…».
 
 > No todo lo bonito necesita ser una gran declaración. A veces basta una notica.
 
@@ -11,7 +11,7 @@ Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, 
 | Parte | Estado |
 | --- | --- |
 | Interfaz completa (Next.js 16, React 19, Tailwind 4, Motion) | Hecha y revisada en navegador real a 5 tamaños |
-| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (63 pruebas) |
+| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (73 pruebas en `supabase/tests/`) |
 | Registro con Google, varios espacios por persona e invitaciones | Probado en la base y en vista previa; falta comprobarlo contra Supabase real |
 | Pruebas Playwright | En Chromium, **en modo vista previa** |
 | Fase 2: papelería, firma, vales, ambientes, sensaciones | Hecha y revisada en capturas antes/después |
