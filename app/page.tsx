@@ -6,7 +6,7 @@ import { Welcome } from "./Welcome";
 export default async function WelcomePage() {
   if (isPreviewMode() || isSupabaseConfigured()) {
     const repo = await getRepo();
-    if (await repo.getViewer()) redirect("/inicio");
+    if (await repo.isAuthenticated()) redirect((await repo.getViewer()) ? "/inicio" : "/empezar");
   }
   return <Welcome />;
 }

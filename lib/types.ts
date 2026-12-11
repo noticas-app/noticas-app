@@ -55,11 +55,49 @@ export const REACTION_LABEL: Record<ReactionKind, string> = {
 
 export type Person = { id: string; displayName: string };
 
+export type SpaceSummary = {
+  id: string;
+  /** La otra persona de ese espacio, o null si todavía no hay nadie. */
+  partner: Person | null;
+  /** Solo un espacio que nunca fue de dos, sin pausa ni borrado, admite invitaciones. */
+  canInvite: boolean;
+  neverPaired: boolean;
+  /** En pausa: se lee todo, no se crea, envía, cambia ni borra nada. */
+  paused: boolean;
+  pausedByMe: boolean;
+  pausedByPartner: boolean;
+  /** Fecha en que se borra la cuenta de la otra persona, si la tiene programada. */
+  partnerLeavesAt: string | null;
+  /** Fuera de tu lista; solo mientras está en pausa. */
+  hidden: boolean;
+  /** Borrado pedido. Sin fecha: falta la aprobación de la otra persona. */
+  deletion: { mine: boolean; purgeAfter: string | null } | null;
+};
+
+/** Lo de la cuenta, tenga o no un espacio a la vista. */
+export type Account = { id: string; deletesAt: string | null; hidden: SpaceSummary[] };
+
 export type Viewer = {
   me: Person & { handwriting: boolean; timezone: string; signaturePath: string | null };
+  /** Pareja del espacio activo. */
   partner: Person | null;
+  /** Espacio activo: toda lectura y escritura se acota a él. */
   spaceId: string;
+  canInvite: boolean;
+  /** Estado del espacio activo. */
+  space: SpaceSummary;
+  /** Los que están en la lista (sin los ocultos). */
+  spaces: SpaceSummary[];
+  hidden: SpaceSummary[];
+  accountDeletesAt: string | null;
 };
+
+export type Invitation = { code: string; expiresAt: string };
+
+export type InvitationPreview =
+  | { status: "ok"; inviterName: string }
+  | { status: "member"; spaceId: string }
+  | { status: "invalid" };
 
 export type NoteSummary = {
   id: string;
@@ -135,6 +173,8 @@ export type Preferences = {
 export type Nudge = { fromId: string; at: string };
 
 export type NoteInput = {
+  /** Espacio que la persona estaba viendo al escribir. */
+  spaceId: string;
   id?: string;
   content: string;
   paperColor: PaperColor;
@@ -153,6 +193,7 @@ export type NoteInput = {
 export type UploadFile = { bytes: Uint8Array; mime: "image/jpeg" | "image/png" | "image/webp"; kind: "photo" | "drawing" };
 
 export type MemoryInput = {
+  spaceId: string;
   title: string;
   description: string | null;
   anecdote: string | null;

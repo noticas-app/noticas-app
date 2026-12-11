@@ -42,8 +42,8 @@ function VoucherTicket({ v, children, freshUse }: { v: Voucher; children?: React
 }
 
 export function VoucherBook({
-  meId, partnerName, hasPartner, received, given,
-}: { meId: string; partnerName: string; hasPartner: boolean; received: Voucher[]; given: Voucher[] }) {
+  spaceId, meId, partnerName, hasPartner, paused, received, given,
+}: { spaceId: string; meId: string; partnerName: string; hasPartner: boolean; paused: boolean; received: Voucher[]; given: Voucher[] }) {
   const [pending, start] = useTransition();
   const [confirming, setConfirming] = useState<string | null>(null);
   const [justUsed, setJustUsed] = useState<string | null>(null);
@@ -59,7 +59,7 @@ export function VoucherBook({
     setError(null);
     if (!title.trim()) { setError("Ponle un nombre al vale."); return; }
     start(async () => {
-      const r = await giveVoucherAction({ title, detail: detail || null, paperColor: color, stamp });
+      const r = await giveVoucherAction(spaceId, { title, detail: detail || null, paperColor: color, stamp });
       if (!r.ok) { setError(r.error); return; }
       feel("sello");
       setTitle(""); setDetail("");
@@ -81,7 +81,7 @@ export function VoucherBook({
             {received.map((v) => (
               <li key={v.id}>
                 <VoucherTicket v={v} freshUse={justUsed === v.id}>
-                  {!v.used && (
+                  {!v.used && !paused && (
                     confirming === v.id ? (
                       <div className="mt-3 flex flex-wrap items-center gap-2 text-[0.9rem]">
                         <span>¿Lo usas ahora?</span>
@@ -110,7 +110,7 @@ export function VoucherBook({
         )}
       </section>
 
-      {hasPartner && (
+      {hasPartner && !paused && (
         <section aria-labelledby="regalar" className="flex flex-col gap-4">
           <h2 id="regalar" className="text-[1.35rem] font-[450]">Regalarle un vale a {partnerName}</h2>
           <div className="flex flex-wrap gap-2" aria-label="Ideas">
@@ -163,7 +163,7 @@ export function VoucherBook({
                 <VoucherTicket v={v}>
                   {v.used && v.usedAt
                     ? <p className="meta mt-2 text-[0.8rem]">{partnerName} lo usó {formatWhen(v.usedAt)}</p>
-                    : (
+                    : !paused && (
                       <button type="button" disabled={pending} className="press mt-2 min-h-10 text-[0.85rem] text-ink-meta underline decoration-ink/30 underline-offset-4"
                         onClick={() => start(async () => { const r = await withdrawVoucherAction(v.id); toast(r.ok ? "Retiraste el vale." : r.error, r.ok ? "calm" : "error"); })}>
                         Retirar

@@ -1,13 +1,14 @@
 import type { NextRequest } from "next/server";
 import { isSupabaseConfigured } from "@/lib/env";
 import { oauthErrorFromParams, type OAuthError } from "@/lib/oauth-errors";
+import { afterSignInPath } from "@/lib/space-cookies";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
  * Destinos fijos y relativos: el navegador los resuelve contra el origen que
  * ya está usando, así que no dependemos del Host ni de parámetros de la URL.
  */
-function go(path: "/inicio" | `/entrar?error=${OAuthError}`) {
+function go(path: "/inicio" | "/unirme" | `/entrar?error=${OAuthError}`) {
   return new Response(null, { status: 303, headers: { Location: path, "Cache-Control": "private, no-store" } });
 }
 
@@ -33,6 +34,7 @@ export async function GET(request: NextRequest) {
     return go("/entrar?error=google");
   }
 
-  // Quien no tenga espacio termina en /sin-acceso, igual que con el código.
-  return go("/inicio");
+  // Con una invitación pendiente se va a confirmarla. Quien no tenga espacio
+  // termina en /empezar, igual que con el código por correo.
+  return go(await afterSignInPath());
 }

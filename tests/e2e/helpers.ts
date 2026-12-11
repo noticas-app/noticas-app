@@ -8,7 +8,8 @@ export async function resetData(page: Page, seed: "demo" | "empty" = "demo") {
 export async function signIn(page: Page, who: "ivan" | "laura" | "extrano") {
   await page.goto("/entrar");
   await page.getByTestId(`preview-${who}`).click();
-  await page.waitForURL(who === "extrano" ? "**/sin-acceso" : "**/inicio");
+  // «extrano» es una cuenta recién registrada: todavía no tiene espacio.
+  await page.waitForURL(who === "extrano" ? "**/empezar" : "**/inicio");
 }
 
 export async function newSession(browser: Browser, who: "ivan" | "laura", opts: Parameters<Browser["newContext"]>[0] = {}) {

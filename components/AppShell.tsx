@@ -56,7 +56,7 @@ function Scribble({ className = "" }: { className?: string }) {
   );
 }
 
-export function AppShell({ children, preview }: { children: React.ReactNode; preview: boolean }) {
+export function AppShell({ children, preview, switcher }: { children: React.ReactNode; preview: boolean; switcher: React.ReactNode }) {
   const pathname = usePathname();
   const writing = pathname.startsWith("/escribir");
   const keyboard = useKeyboardOpen();
@@ -105,6 +105,8 @@ export function AppShell({ children, preview }: { children: React.ReactNode; pre
             Vista previa con datos de ejemplo
           </p>
         )}
+        {/* Al escribir no se cambia de espacio: la hoja ya dice para quién es. */}
+        {!writing && <div className="mb-5">{switcher}</div>}
         {children}
       </main>
 

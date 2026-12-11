@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useTransition } from "react";
 import {
-  deleteAccountAction, removePushSubscriptionAction, savePushSubscriptionAction, signOutAction,
+  removePushSubscriptionAction, savePushSubscriptionAction, signOutAction,
   updatePreferencesAction, updateProfileAction,
 } from "@/app/actions";
+import { AccountDeletion } from "@/components/AccountDeletion";
 import { useToast } from "@/components/Toast";
 import type { Preferences } from "@/lib/types";
 
@@ -142,12 +143,7 @@ export function NotificationSettings({ initial, vapidKey, partnerName }: { initi
   );
 }
 
-export function AccountSection({ preview }: { preview: boolean }) {
-  const [confirm, setConfirm] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-
+export function AccountSection({ deletesOn }: { deletesOn: string | null }) {
   const clearLocal = () => {
     try {
       Object.keys(localStorage).filter((k) => k.startsWith("noticas:")).forEach((k) => localStorage.removeItem(k));
@@ -157,38 +153,14 @@ export function AccountSection({ preview }: { preview: boolean }) {
   return (
     <section aria-labelledby="cuenta" className="flex flex-col gap-4">
       <h2 id="cuenta" className="text-[1.35rem] font-[450]">Tu cuenta y tus datos</h2>
+      <p className="-mt-2 text-[0.88rem] text-ink-soft">La descarga incluye solo el espacio que estás viendo. Para guardar otro, cambia de espacio y descárgalo.</p>
       <div className="flex flex-wrap gap-2">
         <a href="/api/export" download className="press inline-flex min-h-11 items-center rounded-full border border-ink/20 px-4 text-[0.95rem]">Descargar mis datos</a>
         <form action={() => { clearLocal(); return signOutAction(); }}>
           <button type="submit" className="press min-h-11 rounded-full border border-ink/20 px-4 text-[0.95rem]" data-testid="sign-out">Cerrar sesión</button>
         </form>
       </div>
-      {!asking ? (
-        <button type="button" onClick={() => setAsking(true)} className="w-fit text-[0.92rem] text-terracota-ink underline underline-offset-4">Borrar mi cuenta y lo que he escrito</button>
-      ) : (
-        <form
-          className="flex max-w-md flex-col gap-3 rounded-md bg-rosa/40 p-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            start(async () => {
-              clearLocal();
-              const r = await deleteAccountAction(confirm);
-              if (r && !r.ok) setError(r.error);
-            });
-          }}
-        >
-          <p className="text-[0.95rem]">Se borrarán tu perfil, las noticas que escribiste, tus fotos, favoritos y reacciones. No se puede deshacer. Descarga tus datos antes si quieres conservarlos.</p>
-          <label className="text-[0.95rem]">Escribe «borrar» para confirmar
-            <input value={confirm} onChange={(e) => setConfirm(e.target.value)} className={field} autoComplete="off" />
-          </label>
-          {error && <p role="alert" className="text-[0.92rem] text-terracota-ink">{error}</p>}
-          {preview && <p className="text-[0.85rem] text-ink-soft">En la vista previa no se borran cuentas.</p>}
-          <div className="flex gap-2">
-            <button type="submit" disabled={pending || confirm.trim().toLowerCase() !== "borrar"} className="press min-h-11 rounded-full bg-ink px-4 text-paper disabled:opacity-40">Borrar definitivamente</button>
-            <button type="button" onClick={() => setAsking(false)} className="press min-h-11 rounded-full px-4">Cancelar</button>
-          </div>
-        </form>
-      )}
+      <AccountDeletion deletesOn={deletesOn} />
     </section>
   );
 }

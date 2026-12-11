@@ -8,8 +8,9 @@ import { useToast } from "@/components/Toast";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40";
 
-export function MemoryForm({ fromNote }: { fromNote: { id: string; excerpt: string } | null }) {
-  const [open, setOpen] = useState(Boolean(fromNote));
+export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; paused: boolean; fromNote: { id: string; excerpt: string } | null }) {
+  // Si la pausa llega con el formulario abierto, no se cierra: se perdería lo escrito.
+  const [open, setOpen] = useState(Boolean(fromNote) && !paused);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
@@ -17,7 +18,7 @@ export function MemoryForm({ fromNote }: { fromNote: { id: string; excerpt: stri
 
   return (
     <div>
-      {!open && (
+      {!open && !paused && (
         <button type="button" onClick={() => setOpen(true)} className="press min-h-11 rounded-full border border-ink/20 bg-paper px-4 text-[0.95rem] hover:border-ink/40" data-testid="new-memory">
           Guardar un recuerdo
         </button>
@@ -43,6 +44,7 @@ export function MemoryForm({ fromNote }: { fromNote: { id: string; excerpt: stri
               })
             }
           >
+            <input type="hidden" name="spaceId" value={spaceId} />
             {fromNote && (
               <>
                 <input type="hidden" name="noteId" value={fromNote.id} />

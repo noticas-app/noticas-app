@@ -13,32 +13,38 @@ Navegador (PWA)
                      ├─ SupabaseRepo  → Supabase con la sesión del usuario (RLS)
                      └─ PreviewRepo   → memoria, solo desarrollo/QA
                                    │
-Supabase: Postgres + RLS + triggers · Auth (OTP por correo) · Storage privado · Realtime
+Supabase: Postgres + RLS + triggers · Auth (Google; código por correo opcional) · Storage privado · Realtime
 ```
 
 - **Next.js 16 App Router**, TypeScript estricto. Todo es dinámico y privado: `cacheComponents` desactivado.
 - **Server Components** para leer datos; **Client Components** solo donde hay interacción (editor, lector, navegación, toasts, Realtime, perfil).
 - **Escrituras** por Server Actions (`app/actions.ts`): validan con zod, sanean texto, comprueban la firma real de las imágenes y llaman al repositorio. Nunca confían en el cliente.
 - **`proxy.ts`** (antes middleware) refresca la sesión de Supabase y envía al login a quien no tiene sesión.
-- **Repositorio** (`lib/data/repo.ts`): una interfaz, dos implementaciones. `SupabaseRepo` usa el cliente con la sesión del usuario, así que **toda consulta pasa por la RLS**. El `service_role` solo se usa en servidor para enviar push, para el cron y para borrar una cuenta.
+- **Repositorio** (`lib/data/repo.ts`): una interfaz, dos implementaciones. `SupabaseRepo` usa el cliente con la sesión del usuario, así que **toda consulta pasa por la RLS**. El `service_role` solo se usa en servidor para enviar push y para las tareas programadas (avisos y purga).
 
 ## Estructura
 
 ```
 app/
   page.tsx, Welcome.tsx        bienvenida (papel que se despliega la primera vez)
-  entrar/                      login con código de un solo uso
-  sin-acceso/                  cuenta sin espacio
-  (app)/layout.tsx             exige sesión + espacio; shell, Realtime, toasts
+  entrar/                      entrada con Google (código por correo opcional)
+  empezar/                     crear un espacio o usar un código
+  invitacion/[code]            recuerda el código del enlace (no une a nadie)
+  unirme/                      confirmación de la invitación
+  sin-acceso/                  ruta antigua; redirige a empezar
+  (app)/layout.tsx             exige sesión + espacio; selector, shell, Realtime, toasts
+  (app)/ir                     destino de avisos de otro espacio
   (app)/inicio                 tablero
   (app)/escribir               editor
   (app)/notica/[id]            lectura, reacciones, favoritos
   (app)/noticas                recibidas, enviadas, sobres, borradores, archivo
   (app)/guardadas              «Cositas que quiero guardar»
   (app)/recuerdos              recuerdos + cajita de planes
-  (app)/perfil                 nombre, lectura, avisos, instalar, exportar, borrar
+  (app)/perfil                 nombre, lectura, avisos, instalar, exportar, pausar y borrar
   api/export                   descarga de datos personales (JSON)
   api/cron/deliver             avisos de sorpresas (CRON_SECRET)
+  api/cron/purge               borra lo que cumplió su plazo, una vez al día (CRON_SECRET)
+  api/space                    espacio activo, para no refrescar una pestaña atrasada
   api/preview/*                solo vista previa
 components/                    papel, sobre, iconos, logo, shell, toasts, Realtime
 lib/                           tipos, validación, fechas (America/Bogota), push, datos
@@ -55,8 +61,9 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 
 | Cambio | Por qué |
 | --- | --- |
-| `space_members.user_id` único | Cada persona pertenece a un solo espacio. Simplifica `my_space_id()` y toda la RLS. |
-| Trigger de capacidad (máx. 2) con `FOR UPDATE` | Evita carreras al invitar. |
+| Varias filas de `space_members` por persona; `spaces.kind` y `paired_at` | Varios espacios de dos. `paired_at` impide reinvitar donde ya hubo dos personas. |
+| Tabla `space_invitations` sin acceso directo | Solo el hash del código; se usa con `create_invitation`, `preview_invitation` y `accept_invitation`. |
+| Trigger de capacidad (máx. 2) con `FOR UPDATE` | Evita carreras al unirse. |
 | `notes.delivered_at` lo calcula un trigger | El cliente no puede adelantar una entrega. Si `scheduled_at` es futuro, la nota queda sellada hasta entonces. |
 | `notes.paper_style`, `envelope_title`, `music_url`, `author_archived_at`, `notified_at` | Estilo de papel, sobres «Abre cuando…», canción, archivo personal y control de avisos. |
 | Tabla `note_reads` (no en el brief) | Distinguir nuevas de abiertas **solo para quien recibe**. El remitente no puede leerla: no hay confirmaciones de lectura. |
@@ -65,9 +72,17 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | `memories` con `note_id`, `anecdote`, `song_url`, `photo_path` | Un recuerdo puede nacer de una notica. |
 | `push_subscriptions` con `p256dh`/`auth` separados | Validación por columna. |
 | `notification_preferences.thinking_of_you` en `false` | «Pensé en ti» es opt-in. |
-| Funciones `sealed_notes()` y `export_my_data()` | Ver sobres sin contenido; exportación respetando RLS. |
+| Funciones `sealed_notes(espacio)` y `export_my_data(espacio)` | Ver sobres sin contenido; exportación respetando RLS. |
 
 Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatario, contenido obligatorio al enviar, título obligatorio en sobres. Índices para recibidas, enviadas, favoritos, adjuntos y avisos pendientes.
+
+## Espacio activo
+
+La RLS permite ver todos los espacios propios, así que la app acota **cada lectura y escritura** al espacio activo. La preferencia vive en la cookie `noticas_espacio` y se valida siempre contra las membresías. Las escrituras llevan además el espacio que la persona estaba viendo: si cambió en otra pestaña, se rechazan. Una notica o un aviso de otro espacio pide cambiar antes de mostrarse.
+
+## Pausa y borrado
+
+`space_pauses`, `space_hidden`, `space_deletions` y `account_deletions` solo se escriben con funciones `SECURITY DEFINER`. Un espacio está en pausa si alguien puso la suya o si la cuenta de alguien está por borrarse; un trigger en cada tabla de contenido rechaza las escrituras. La purga (`lib/purge.ts`) llama a `purge_due_space()` y `purge_due_account()`, que borran las filas y anotan las carpetas en `storage_purges` en la misma transacción; los archivos se borran después y se reintentan.
 
 ## Notas programadas
 

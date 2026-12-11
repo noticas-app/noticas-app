@@ -32,7 +32,7 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
           <p className="mt-2 max-w-prose text-ink-soft">Un álbum de momentos que quieren guardar juntos, cuando les nazca.</p>
         </header>
 
-        <MemoryForm fromNote={fromNote ? { id: fromNote.id, excerpt: fromNote.content.slice(0, 90) } : null} />
+        <MemoryForm spaceId={viewer.spaceId} paused={viewer.space.paused} fromNote={fromNote ? { id: fromNote.id, excerpt: fromNote.content.slice(0, 90) } : null} />
 
         {memories.length === 0 ? (
           <div className="flex flex-col items-start gap-3 py-4">
@@ -64,7 +64,7 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0 text-[0.82rem]">
                     {m.songUrl && <a href={m.songUrl} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex min-h-8 items-center underline underline-offset-4">{musicLabel(m.songUrl)}</a>}
                     {m.noteId && <a href={`/notica/${m.noteId}`} className="inline-flex min-h-8 items-center underline underline-offset-4">Ver la notica</a>}
-                    {m.createdBy === viewer.me.id && <DeleteMemory id={m.id} />}
+                    {m.createdBy === viewer.me.id && !viewer.space.paused && <DeleteMemory id={m.id} />}
                   </div>
                 </article>
               </li>
@@ -73,7 +73,7 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
         )}
       </section>
 
-      <PlansBox plans={plans} meId={viewer.me.id} />
+      <PlansBox spaceId={viewer.spaceId} paused={viewer.space.paused} plans={plans} meId={viewer.me.id} />
 
       {prefs.vales && (
         <Link href="/vales" className="paper paper-mantequilla p-postit lift press flex max-w-md items-center gap-4 p-4" data-testid="vales-link">

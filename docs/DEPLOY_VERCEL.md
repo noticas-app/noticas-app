@@ -12,17 +12,18 @@
    | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | clave pública VAPID |
    | `VAPID_PRIVATE_KEY` | clave privada VAPID (*Sensitive*) |
    | `VAPID_SUBJECT` | `mailto:tu-correo` |
-   | `CRON_SECRET` | cadena aleatoria de 32+ caracteres (*Sensitive*) |
+   | `CRON_SECRET` | **obligatoria**; cadena aleatoria de 32+ caracteres (*Sensitive*). Sin ella no se purga ni se avisa |
+   | `NEXT_PUBLIC_EMAIL_LOGIN` | opcional; `1` muestra también la entrada con código por correo |
 
    **No** definas `NOTICAS_PREVIEW` en Vercel. (En producción la vista previa no se activa aunque la definas.)
-4. Deploy.
+4. Antes de publicar una actualización, aplica las migraciones que falten (ver `docs/SETUP_SUPABASE.md`). Después, Deploy.
 5. En Supabase → **Authentication → URL Configuration**, pon la URL final como `Site URL` y agrega `https://TU-APP.vercel.app/auth/callback` en `Redirect URLs` (ver `docs/SETUP_SUPABASE.md`, sección 4).
 6. Si usas un dominio propio, agrégalo en Vercel → Domains. Web Push en iPhone necesita HTTPS (Vercel lo da).
-7. Cron: ver `docs/SETUP_SUPABASE.md`, paso 8.
+7. Tareas programadas: la purga diaria ya está en `vercel.json` (revisa **Settings → Cron Jobs**). Los avisos de sorpresas se configuran aparte. Ver `docs/SETUP_SUPABASE.md`, paso 8.
 
 ## Después de publicar
 
-- Entra con los dos correos, uno en cada teléfono.
+- Entra con Google en cada teléfono; si todavía no comparten espacio, crea uno y envía la invitación.
 - Activa los avisos en Perfil (en iPhone, primero instala la app; ver `INSTALL_MOBILE.md`).
 - Haz la lista «Verificación en Supabase» de `TEST_REPORT.md`.
 - Opcional: Vercel Speed Insights da LCP/INP reales de los dos teléfonos sin recopilar contenido. No está activado por defecto para no añadir terceros; si lo activas, actualiza la CSP en `next.config.ts`.

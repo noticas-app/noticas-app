@@ -69,9 +69,12 @@ async function shrinkImage(file: File): Promise<Blob> {
 }
 
 export function NoteEditor({
-  me, partnerName, hasPartner, initial, parent,
+  me, spaceId, onlySpace, partnerName, hasPartner, initial, parent,
 }: {
   me: { id: string; displayName: string; handwriting: boolean; signaturePath: string | null };
+  spaceId: string;
+  /** Con un solo espacio se pueden recuperar los borradores guardados antes de que hubiera varios. */
+  onlySpace: boolean;
   partnerName: string;
   hasPartner: boolean;
   initial: EditorInitial | null;
@@ -83,7 +86,10 @@ export function NoteEditor({
   const reduce = useCalm();
   const [pending, start] = useTransition();
 
-  const storageKey = `noticas:borrador:${me.id}:${initial?.id ?? "nueva"}:${parent?.id ?? ""}`;
+  // Cada espacio guarda sus borradores: lo escrito para alguien no aparece al escribirle a otra persona.
+  const draftId = `${initial?.id ?? "nueva"}:${parent?.id ?? ""}`;
+  const storageKey = `noticas:borrador:${me.id}:${spaceId}:${draftId}`;
+  const legacyKey = onlySpace ? `noticas:borrador:${me.id}:${draftId}` : null;
   const initialSchedule = initial?.scheduledAt ? isoToBogotaInputs(initial.scheduledAt) : null;
   const [d, setD] = useState<Draft>({
     content: initial?.content ?? "",
@@ -119,7 +125,14 @@ export function NoteEditor({
   // Recupera un borrador local (si se cerró la app o se perdió la conexión).
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(storageKey);
+      let saved = localStorage.getItem(storageKey);
+      if (!saved && legacyKey) {
+        saved = localStorage.getItem(legacyKey);
+        if (saved) {
+          localStorage.setItem(storageKey, saved);
+          localStorage.removeItem(legacyKey);
+        }
+      }
       if (saved) {
         const parsed = JSON.parse(saved) as Draft;
         if (parsed.content && parsed.content !== (initial?.content ?? "")) {
@@ -130,7 +143,7 @@ export function NoteEditor({
         }
       }
     } catch {}
-  }, [storageKey, initial?.content]);
+  }, [storageKey, legacyKey, initial?.content]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -160,6 +173,7 @@ export function NoteEditor({
 
     const fd = new FormData();
     fd.set("payload", JSON.stringify({
+      spaceId,
       ...(noteId ? { id: noteId } : {}),
       content: d.content,
       paperColor: d.paperColor,
@@ -178,8 +192,9 @@ export function NoteEditor({
 
     start(async () => {
       if (drawing) {
-        const blob = await (await fetch(drawing)).blob();
-        fd.set("drawing", new File([blob], "dibujo.png", { type: "image/png" }));
+        // La CSP no deja que fetch() lea direcciones data:, así que se decodifica aquí.
+        const bytes = Uint8Array.from(atob(drawing.slice(drawing.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+        fd.set("drawing", new File([bytes], "dibujo.png", { type: "image/png" }));
       }
       const r = await saveNoteAction(fd);
       if (!r.ok) { setError(r.error); return; }
@@ -199,7 +214,12 @@ export function NoteEditor({
   }
 
   if (!hasPartner) {
-    return <p className="paper paper-crema p-6 font-serif">Cuando la otra persona acepte la invitación vas a poder dejarle noticas.</p>;
+    return (
+      <div className="paper paper-crema flex max-w-md flex-col items-start gap-4 p-6">
+        <p className="font-serif">Cuando haya otra persona en este espacio vas a poder dejarle noticas.</p>
+        <Link href="/inicio" className="press inline-flex min-h-11 items-center rounded-full border border-ink/20 px-4 text-[0.95rem]">Volver al inicio</Link>
+      </div>
+    );
   }
 
   return (

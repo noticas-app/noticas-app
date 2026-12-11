@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getRepo } from "@/lib/data";
 import { NoteEditor, type EditorInitial } from "./NoteEditor";
 
@@ -15,6 +15,8 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
 
   if (editId) {
     const note = await repo.getNote(editId);
+    // De otro espacio: la pantalla de la notica ofrece cambiar antes de editar.
+    if (!note && (await repo.locateNote(editId))) redirect(`/notica/${editId}`);
     if (!note || note.authorId !== viewer.me.id) notFound();
     initial = {
       id: note.id,
@@ -34,6 +36,8 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
     };
   } else if (sp.responder) {
     const p = await repo.getNote(sp.responder);
+    // Responder desde otro espacio no debe volverse una notica para otra persona.
+    if (!p && (await repo.locateNote(sp.responder))) redirect(`/notica/${sp.responder}`);
     if (p) parent = { id: p.id, excerpt: p.content.slice(0, 120) };
   } else if (sp.tipo === "abre_cuando" || sp.tipo === "del_dia") {
     initial = {
@@ -45,6 +49,8 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
   return (
     <NoteEditor
       me={viewer.me}
+      spaceId={viewer.spaceId}
+      onlySpace={viewer.spaces.length === 1}
       partnerName={viewer.partner?.displayName ?? "tu persona"}
       hasPartner={Boolean(viewer.partner)}
       initial={initial}

@@ -1,0 +1,27 @@
+{
+  "accepted": [
+    "https://fcm.googleapis.com/fcm/send/abc:APA91b_x-y",
+    "https://updates.push.services.mozilla.com/wpush/v2/gAAAAAB",
+    "https://web.push.apple.com/QGsDXyz",
+    "https://wns2-bl2p.notify.windows.com/w/?token=BQYAAAD%2b"
+  ],
+  "rejected": [
+    "https://push.example.test/abc",
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://fcm.googleapis.com:443/fcm/send/abc",
+    "https://fcm.googleapis.com:8443/fcm/send/abc",
+    "https://fcm.googleapis.com@evil.example/abc",
+    "https://user:pass@web.push.apple.com/abc",
+    "https://fcm.googleapis.com.evil.example/abc",
+    "https://evilfcm.googleapis.com/abc",
+    "https://evil.example/https://fcm.googleapis.com/abc",
+    "https://evil.example\\.push.apple.com/abc",
+    "https://evil.example?.push.apple.com/abc",
+    "https://evil.example#.notify.windows.com/abc",
+    "https://127.0.0.1/abc",
+    "https://localhost/abc",
+    "https://fcm.googleapis.com",
+    "https://fcm.googleapis.com/abc def",
+    " https://fcm.googleapis.com/abc"
+  ]
+}

@@ -1,10 +1,12 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "../supabase/server";
-import { notifyUser } from "../push";
-import { RepoError, type Repo } from "./repo";
+import { notifyOnce, notifyUser } from "../push";
+import { readActiveSpace } from "../space-cookies";
+import { summarizeSpaces } from "../spaces";
+import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -14,6 +16,13 @@ const NOTE_COLUMNS =
   "id, author_id, recipient_id, content, paper_color, paper_style, ink, stamp, signed, signature_path, note_kind, envelope_title, music_url, status, scheduled_at, delivered_at, created_at, updated_at, author_archived_at, parent_note_id, note_attachments(id), note_reactions(reaction_type)";
 
 type Row = Record<string, unknown>;
+
+type Session = {
+  id: string;
+  me: { displayName: string; handwriting: boolean; timezone: string; signaturePath: string | null };
+  spaces: Viewer["spaces"];
+  deletesAt: string | null;
+};
 
 function ext(mime: UploadFile["mime"]) {
   return mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
@@ -28,47 +37,164 @@ function fail(error: { message: string; code?: string } | null, userMessage = "N
 
 export class SupabaseRepo implements Repo {
   readonly mode = "supabase" as const;
-  private viewerCache: Promise<Viewer | null> | null = null;
+  private uidCache: Promise<string | null> | null = null;
+  private sessionCache: Promise<Session | null> | null = null;
   private constructor(private sb: SupabaseClient) {}
 
   static async create() {
     return new SupabaseRepo(await createSupabaseServerClient());
   }
 
-  private async uid() {
-    const { data } = await this.sb.auth.getUser();
-    return data.user?.id ?? null;
+  private uid() {
+    this.uidCache ??= this.sb.auth.getUser().then(({ data }) => data.user?.id ?? null);
+    return this.uidCache;
   }
 
   async isAuthenticated() {
     return (await this.uid()) !== null;
   }
 
-  getViewer() {
-    this.viewerCache ??= (async () => {
+  private session() {
+    this.sessionCache ??= (async () => {
       const id = await this.uid();
       if (!id) return null;
-      const [{ data: members }, { data: profiles }] = await Promise.all([
-        this.sb.from("space_members").select("space_id, user_id"),
+      const [members, spaces, profiles, pauses, hidden, deletions, accounts] = await Promise.all([
+        this.sb.from("space_members").select("space_id, user_id, joined_at").order("joined_at").order("space_id"),
+        this.sb.from("spaces").select("id, paired_at"),
         this.sb.from("profiles").select("id, display_name, handwriting, timezone, signature_path"),
+        this.sb.from("space_pauses").select("space_id, user_id"),
+        this.sb.from("space_hidden").select("space_id"),
+        this.sb.from("space_deletions").select("space_id, requested_by, purge_after"),
+        this.sb.from("account_deletions").select("user_id, purge_after"),
       ]);
-      const mine = members?.find((m) => m.user_id === id);
-      const me = profiles?.find((p) => p.id === id);
-      if (!mine || !me) return null;
-      const partner = profiles?.find((p) => p.id !== id) ?? null;
+      // Un fallo no puede confundirse con «no tienes espacio»: se mostraría la bienvenida.
+      const error = members.error ?? spaces.error ?? profiles.error ?? pauses.error ?? hidden.error ?? deletions.error ?? accounts.error;
+      if (error) fail(error);
+      const me = profiles.data?.find((p) => p.id === id);
+      if (!me) return null;
+      const names = new Map((profiles.data ?? []).map((p) => [p.id as string, p.display_name as string]));
+      const accountDeletions = new Map((accounts.data ?? []).map((a) => [a.user_id as string, a.purge_after as string]));
       return {
-        spaceId: mine.space_id as string,
-        me: { id, displayName: me.display_name, handwriting: me.handwriting, timezone: me.timezone, signaturePath: me.signature_path ?? null },
-        partner: partner ? { id: partner.id, displayName: partner.display_name } : null,
+        id,
+        me: { displayName: me.display_name, handwriting: me.handwriting, timezone: me.timezone, signaturePath: me.signature_path ?? null },
+        deletesAt: accountDeletions.get(id) ?? null,
+        spaces: summarizeSpaces(id, {
+          members: (members.data ?? []).map((m) => ({ spaceId: m.space_id as string, userId: m.user_id as string })),
+          paired: new Set((spaces.data ?? []).filter((s) => s.paired_at).map((s) => s.id as string)),
+          names,
+          pauses: (pauses.data ?? []).map((p) => ({ spaceId: p.space_id as string, userId: p.user_id as string })),
+          hidden: new Set((hidden.data ?? []).map((h) => h.space_id as string)),
+          deletions: new Map((deletions.data ?? []).map((d) => [d.space_id as string, { requestedBy: d.requested_by as string | null, purgeAfter: d.purge_after as string | null }])),
+          accountDeletions,
+        }),
       };
     })();
-    return this.viewerCache;
+    return this.sessionCache;
+  }
+
+  async getAccount() {
+    const session = await this.session();
+    return session ? { id: session.id, deletesAt: session.deletesAt, hidden: session.spaces.filter((s) => s.hidden) } : null;
+  }
+
+  async getViewer(): Promise<Viewer | null> {
+    const session = await this.session();
+    const visible = session?.spaces.filter((s) => !s.hidden) ?? [];
+    if (!session || !visible.length) return null;
+    // La cookie solo elige entre las membresías propias.
+    const preferred = await readActiveSpace();
+    const active = visible.find((s) => s.id === preferred) ?? visible[0];
+    return {
+      me: { id: session.id, ...session.me },
+      partner: active.partner,
+      spaceId: active.id,
+      canInvite: active.canInvite,
+      space: active,
+      spaces: visible,
+      hidden: session.spaces.filter((s) => s.hidden),
+      accountDeletesAt: session.deletesAt,
+    };
   }
 
   private async requireViewer() {
     const v = await this.getViewer();
     if (!v) throw new RepoError("no viewer", "Tu sesión expiró. Vuelve a entrar.");
     return v;
+  }
+
+  /** Para crear contenido: el espacio que se estaba viendo debe seguir activo. */
+  private async requireSpace(spaceId: string) {
+    const v = await this.requireViewer();
+    if (v.spaceId !== spaceId) throw new RepoError("stale space", STALE_SPACE);
+    return this.open(v);
+  }
+
+  /** La base lo impide de todos modos; esto da el motivo (un borrado en pausa no afecta filas). */
+  private open(v: Viewer) {
+    if (v.space.paused) throw new RepoError("paused", PAUSED_SPACE);
+    return v;
+  }
+
+  private async manage(rpc: string, args?: Record<string, string>) {
+    const { error } = await this.sb.rpc(rpc, args);
+    if (error) fail(error);
+    this.sessionCache = null;
+  }
+
+  async pauseSpace(spaceId: string) { await this.manage("pause_space", { p_space: spaceId }); }
+  async resumeSpace(spaceId: string) { await this.manage("resume_space", { p_space: spaceId }); }
+  async hideSpace(spaceId: string) { await this.manage("hide_space", { p_space: spaceId }); }
+  async unhideSpace(spaceId: string) { await this.manage("unhide_space", { p_space: spaceId }); }
+  async requestSpaceDeletion(spaceId: string) { await this.manage("request_space_deletion", { p_space: spaceId }); }
+  async approveSpaceDeletion(spaceId: string) { await this.manage("approve_space_deletion", { p_space: spaceId }); }
+  async cancelSpaceDeletion(spaceId: string) { await this.manage("cancel_space_deletion", { p_space: spaceId }); }
+  async scheduleAccountDeletion() { await this.manage("schedule_account_deletion"); }
+  async cancelAccountDeletion() { await this.manage("cancel_account_deletion"); }
+
+  /** La RLS deja pasar noticas de cualquier espacio propio; aquí se exige el activo. */
+  private async requireNoteHere(id: string) {
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.from("notes").select("id").eq("id", id).eq("space_id", v.spaceId).maybeSingle();
+    if (error) fail(error);
+    if (!data) throw new RepoError("not found", "Esa notica no está en este espacio o ya no existe.");
+    return v;
+  }
+
+  async createSpace() {
+    const { data, error } = await this.sb.rpc("create_space");
+    if (error) fail(error, "No pudimos crear tu espacio. Inténtalo nuevamente.");
+    this.sessionCache = null;
+    return { spaceId: data as string };
+  }
+
+  async createInvitation(spaceId: string): Promise<Invitation> {
+    const { data, error } = await this.sb.rpc("create_invitation", { p_space: spaceId });
+    if (error) fail(error, "No pudimos crear la invitación. Inténtalo nuevamente.");
+    const row = (data as { code: string; expires_at: string }[])[0];
+    return { code: row.code, expiresAt: row.expires_at };
+  }
+
+  async previewInvitation(code: string): Promise<InvitationPreview> {
+    const { data, error } = await this.sb.rpc("preview_invitation", { p_code: code });
+    if (error) fail(error);
+    const row = (data as { status: string; inviter_name: string | null; space_id: string | null }[])[0];
+    if (row?.status === "ok") return { status: "ok", inviterName: row.inviter_name ?? "Alguien" };
+    if (row?.status === "member" && row.space_id) return { status: "member", spaceId: row.space_id };
+    return { status: "invalid" };
+  }
+
+  async acceptInvitation(code: string) {
+    const { data, error } = await this.sb.rpc("accept_invitation", { p_code: code });
+    if (error) fail(error, "No pudimos unirte a ese espacio. Inténtalo nuevamente.");
+    this.sessionCache = null;
+    return { spaceId: data as string };
+  }
+
+  async locateNote(id: string) {
+    const v = await this.requireViewer();
+    const { data } = await this.sb.from("notes").select("space_id").eq("id", id).neq("space_id", v.spaceId).maybeSingle();
+    const space = v.spaces.find((s) => s.id === data?.space_id);
+    return space ? { spaceId: space.id, partnerName: space.partner?.displayName ?? null } : null;
   }
 
   private async decorate(rows: Row[], meId: string): Promise<NoteSummary[]> {
@@ -111,7 +237,7 @@ export class SupabaseRepo implements Repo {
   async listReceived({ limit = 60 } = {}) {
     const v = await this.requireViewer();
     const { data, error } = await this.sb.from("notes").select(NOTE_COLUMNS)
-      .eq("recipient_id", v.me.id).eq("status", "sent").lte("delivered_at", new Date().toISOString())
+      .eq("space_id", v.spaceId).eq("recipient_id", v.me.id).eq("status", "sent").lte("delivered_at", new Date().toISOString())
       .order("delivered_at", { ascending: false }).limit(limit);
     if (error) fail(error);
     return this.decorate(data ?? [], v.me.id);
@@ -119,7 +245,7 @@ export class SupabaseRepo implements Repo {
 
   async listSent({ archived = false, limit = 60 } = {}) {
     const v = await this.requireViewer();
-    let q = this.sb.from("notes").select(NOTE_COLUMNS).eq("author_id", v.me.id).eq("status", "sent");
+    let q = this.sb.from("notes").select(NOTE_COLUMNS).eq("space_id", v.spaceId).eq("author_id", v.me.id).eq("status", "sent");
     q = archived ? q.not("author_archived_at", "is", null) : q.is("author_archived_at", null);
     const { data, error } = await q.order("created_at", { ascending: false }).limit(limit);
     if (error) fail(error);
@@ -129,13 +255,14 @@ export class SupabaseRepo implements Repo {
   async listDrafts() {
     const v = await this.requireViewer();
     const { data, error } = await this.sb.from("notes").select(NOTE_COLUMNS)
-      .eq("author_id", v.me.id).eq("status", "draft").order("updated_at", { ascending: false });
+      .eq("space_id", v.spaceId).eq("author_id", v.me.id).eq("status", "draft").order("updated_at", { ascending: false });
     if (error) fail(error);
     return this.decorate(data ?? [], v.me.id);
   }
 
   async listSealed(): Promise<SealedNote[]> {
-    const { data, error } = await this.sb.rpc("sealed_notes");
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.rpc("sealed_notes", { p_space: v.spaceId });
     if (error) fail(error);
     return (data ?? []).map((r: Row) => ({
       id: r.id as string, authorId: r.author_id as string, kind: r.note_kind as SealedNote["kind"],
@@ -149,7 +276,7 @@ export class SupabaseRepo implements Repo {
     if (error) fail(error);
     const ids = (favs ?? []).map((f) => f.note_id as string);
     if (!ids.length) return [];
-    const { data } = await this.sb.from("notes").select(NOTE_COLUMNS).in("id", ids);
+    const { data } = await this.sb.from("notes").select(NOTE_COLUMNS).eq("space_id", v.spaceId).in("id", ids);
     const order = new Map(ids.map((id, i) => [id, i]));
     const rows = (data ?? []).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     return this.decorate(rows, v.me.id);
@@ -157,7 +284,7 @@ export class SupabaseRepo implements Repo {
 
   async getNote(id: string): Promise<NoteDetail | null> {
     const v = await this.requireViewer();
-    const { data, error } = await this.sb.from("notes").select(NOTE_COLUMNS).eq("id", id).maybeSingle();
+    const { data, error } = await this.sb.from("notes").select(NOTE_COLUMNS).eq("id", id).eq("space_id", v.spaceId).maybeSingle();
     if (error) fail(error);
     if (!data) return null;
     const [summary] = await this.decorate([data], v.me.id);
@@ -169,14 +296,14 @@ export class SupabaseRepo implements Repo {
     }
     let parent: NoteDetail["parent"] = null;
     if (summary.parentNoteId) {
-      const { data: p } = await this.sb.from("notes").select("id, content").eq("id", summary.parentNoteId).maybeSingle();
+      const { data: p } = await this.sb.from("notes").select("id, content").eq("id", summary.parentNoteId).eq("space_id", v.spaceId).maybeSingle();
       if (p) parent = { id: p.id, excerpt: (p.content as string).slice(0, 140) };
     }
     return { ...summary, attachments, parent };
   }
 
   async saveNote(input: NoteInput, files: UploadFile[]) {
-    const v = await this.requireViewer();
+    const v = await this.requireSpace(input.spaceId);
     if (!v.partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
     const base = {
       content: input.content,
@@ -195,9 +322,14 @@ export class SupabaseRepo implements Repo {
     // (la política de storage exige que la nota ya exista y sea propia).
     const firstStatus = input.send && !files.length ? "sent" : "draft";
     let id = input.id;
+    // Volver a guardar una notica que ya llegó no es una entrega nueva.
+    let alreadyDelivered = false;
     if (id) {
+      const before = await this.sb.from("notes").select("status, delivered_at").eq("id", id).eq("space_id", v.spaceId).maybeSingle();
+      if (before.error) fail(before.error);
+      alreadyDelivered = before.data?.status === "sent" && new Date(before.data.delivered_at as string) <= new Date();
       const { data, error } = await this.sb.from("notes").update({ ...base, ...(firstStatus === "sent" ? { status: "sent" } : {}) })
-        .eq("id", id).select("id").maybeSingle();
+        .eq("id", id).eq("space_id", v.spaceId).select("id").maybeSingle();
       if (error) fail(error);
       if (!data) throw new RepoError("not found", "Esa notica no es tuya o ya no existe.");
     } else {
@@ -213,7 +345,10 @@ export class SupabaseRepo implements Repo {
       const up = await this.sb.storage.from(BUCKET).upload(path, f.bytes, { contentType: f.mime, upsert: false });
       if (up.error) fail({ message: up.error.message }, "No pudimos subir la imagen. Inténtalo con otra más liviana.");
       const { error } = await this.sb.from("note_attachments").insert({ note_id: id, storage_path: path, attachment_type: f.kind });
-      if (error) fail(error);
+      if (error) {
+        await this.sb.storage.from(BUCKET).remove([path]);
+        fail(error);
+      }
     }
 
     let deliveredAt: string | null = null;
@@ -224,14 +359,15 @@ export class SupabaseRepo implements Repo {
       }
       const { data } = await this.sb.from("notes").select("delivered_at").eq("id", id).single();
       deliveredAt = (data?.delivered_at as string) ?? null;
-      if (deliveredAt && new Date(deliveredAt) <= new Date()) {
-        await notifyUser(v.partner.id, "new_notes", { noteId: id });
+      if (!alreadyDelivered && deliveredAt && new Date(deliveredAt) <= new Date()) {
+        await notifyOnce("notified_at", v.partner.id, "new_notes", { spaceId: v.spaceId, noteId: id! });
       }
     }
     return { id: id!, deliveredAt };
   }
 
   async deleteNote(id: string) {
+    this.open(await this.requireNoteHere(id));
     const { data: atts, error: attsError } = await this.sb.from("note_attachments").select("storage_path").eq("note_id", id);
     if (attsError) fail(attsError);
     // Los archivos van primero: storage solo permite borrarlos mientras la nota existe.
@@ -247,17 +383,20 @@ export class SupabaseRepo implements Repo {
   }
 
   async setArchived(id: string, archived: boolean) {
-    const { error } = await this.sb.from("notes").update({ author_archived_at: archived ? new Date().toISOString() : null }).eq("id", id);
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("notes").update({ author_archived_at: archived ? new Date().toISOString() : null })
+      .eq("id", id).eq("space_id", v.spaceId).select("id");
     if (error) fail(error);
+    if (!data?.length) throw new RepoError("not found", "Esa notica no es tuya o ya no existe.");
   }
 
   async markRead(id: string) {
-    const v = await this.requireViewer();
+    const v = await this.requireNoteHere(id);
     await this.sb.from("note_reads").upsert({ note_id: id, user_id: v.me.id }, { onConflict: "note_id,user_id", ignoreDuplicates: true });
   }
 
   async setReaction(id: string, reaction: ReactionKind | null) {
-    const v = await this.requireViewer();
+    const v = this.open(await this.requireNoteHere(id));
     if (!reaction) {
       const { error } = await this.sb.from("note_reactions").delete().eq("note_id", id).eq("user_id", v.me.id);
       if (error) fail(error);
@@ -269,11 +408,11 @@ export class SupabaseRepo implements Repo {
     if (insertError) fail(insertError);
     const { error } = await this.sb.from("note_reactions").update({ reaction_type: reaction }).eq("note_id", id).eq("user_id", v.me.id);
     if (error) fail(error);
-    if (v.partner) await notifyUser(v.partner.id, "reactions", { noteId: id });
+    if (v.partner) await notifyOnce("reaction_notified_at", v.partner.id, "reactions", { spaceId: v.spaceId, noteId: id });
   }
 
   async setFavorite(id: string, favorite: boolean) {
-    const v = await this.requireViewer();
+    const v = await this.requireNoteHere(id);
     const { error } = favorite
       ? await this.sb.from("favorites").upsert({ note_id: id, user_id: v.me.id }, { onConflict: "note_id,user_id", ignoreDuplicates: true })
       : await this.sb.from("favorites").delete().eq("note_id", id).eq("user_id", v.me.id);
@@ -283,22 +422,24 @@ export class SupabaseRepo implements Repo {
   async latestNudge(): Promise<Nudge | null> {
     const v = await this.requireViewer();
     const since = new Date(Date.now() - 12 * 3600e3).toISOString();
-    const { data } = await this.sb.from("nudges").select("from_user, created_at").eq("to_user", v.me.id)
+    const { data } = await this.sb.from("nudges").select("from_user, created_at").eq("space_id", v.spaceId).eq("to_user", v.me.id)
       .gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
     return data ? { fromId: data.from_user, at: data.created_at } : null;
   }
 
-  async sendNudge() {
-    const v = await this.requireViewer();
+  async sendNudge(spaceId: string) {
+    const v = await this.requireSpace(spaceId);
     if (!v.partner) return;
     const { error } = await this.sb.from("nudges").insert({ space_id: v.spaceId, from_user: v.me.id, to_user: v.partner.id });
     if (error) fail(error);
-    await notifyUser(v.partner.id, "thinking_of_you", {});
+    await notifyUser(v.partner.id, "thinking_of_you", { spaceId: v.spaceId });
   }
 
   async listMemories(): Promise<Memory[]> {
+    const v = await this.requireViewer();
     const { data, error } = await this.sb.from("memories")
       .select("id, created_by, note_id, title, description, anecdote, memory_date, song_url, photo_path, created_at")
+      .eq("space_id", v.spaceId)
       .order("memory_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
     if (error) fail(error);
     const paths = (data ?? []).map((m) => m.photo_path).filter(Boolean) as string[];
@@ -312,7 +453,7 @@ export class SupabaseRepo implements Repo {
   }
 
   async createMemory(input: MemoryInput) {
-    const v = await this.requireViewer();
+    const v = await this.requireSpace(input.spaceId);
     let photoPath: string | null = null;
     if (input.photo) {
       photoPath = `memories/${v.spaceId}/${crypto.randomUUID()}.${ext(input.photo.mime)}`;
@@ -324,39 +465,54 @@ export class SupabaseRepo implements Repo {
       description: input.description, anecdote: input.anecdote, memory_date: input.memoryDate,
       song_url: input.songUrl, photo_path: photoPath,
     }).select("id").single();
-    if (error) fail(error);
+    if (error) {
+      // Sin recuerdo la foto no sirve y cuenta para el tope de imágenes.
+      if (photoPath) await this.sb.storage.from(BUCKET).remove([photoPath]);
+      fail(error);
+    }
     return { id: data.id as string };
   }
 
   async deleteMemory(id: string) {
-    const { data, error: readError } = await this.sb.from("memories").select("photo_path").eq("id", id).maybeSingle();
+    const v = this.open(await this.requireViewer());
+    const missing = "Ese recuerdo no es tuyo o ya no existe.";
+    const { data, error: readError } = await this.sb.from("memories").select("photo_path")
+      .eq("id", id).eq("space_id", v.spaceId).eq("created_by", v.me.id).maybeSingle();
     if (readError) fail(readError);
+    if (!data) throw new RepoError("not found", missing);
     // La foto va primero: storage solo permite borrarla mientras el recuerdo existe.
-    if (data?.photo_path) await this.removeFiles([data.photo_path]);
-    const { error } = await this.sb.from("memories").delete().eq("id", id);
-    if (error) fail(error);
+    if (data.photo_path) await this.removeFiles([data.photo_path]);
+    const removed = await this.sb.from("memories").delete().eq("id", id).eq("space_id", v.spaceId).select("id");
+    if (removed.error) fail(removed.error);
+    if (!removed.data?.length) throw new RepoError("not found", missing);
   }
 
   async listPlans(): Promise<Plan[]> {
-    const { data, error } = await this.sb.from("plans").select("id, created_by, description, status, created_at").order("created_at", { ascending: false });
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.from("plans").select("id, created_by, description, status, created_at").eq("space_id", v.spaceId).order("created_at", { ascending: false });
     if (error) fail(error);
     return (data ?? []).map((p) => ({ id: p.id, createdBy: p.created_by, description: p.description, done: p.status === "hecho", createdAt: p.created_at }));
   }
 
-  async addPlan(description: string) {
-    const v = await this.requireViewer();
+  async addPlan(spaceId: string, description: string) {
+    const v = await this.requireSpace(spaceId);
     const { error } = await this.sb.from("plans").insert({ space_id: v.spaceId, created_by: v.me.id, description });
     if (error) fail(error);
   }
 
   async setPlanDone(id: string, done: boolean) {
-    const { error } = await this.sb.from("plans").update({ status: done ? "hecho" : "pendiente", done_at: done ? new Date().toISOString() : null }).eq("id", id);
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("plans").update({ status: done ? "hecho" : "pendiente", done_at: done ? new Date().toISOString() : null })
+      .eq("id", id).eq("space_id", v.spaceId).select("id");
     if (error) fail(error);
+    if (!data?.length) throw new RepoError("not found", "Ese plan ya no existe.");
   }
 
   async deletePlan(id: string) {
-    const { error } = await this.sb.from("plans").delete().eq("id", id);
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("plans").delete().eq("id", id).eq("space_id", v.spaceId).select("id");
     if (error) fail(error);
+    if (!data?.length) throw new RepoError("not found", "Ese plan no es tuyo o ya no existe.");
   }
 
   async getPreferences(): Promise<Preferences> {
@@ -389,8 +545,10 @@ export class SupabaseRepo implements Repo {
   }
 
   async listVouchers(): Promise<Voucher[]> {
+    const v = await this.requireViewer();
     const { data, error } = await this.sb.from("vouchers")
       .select("id, author_id, recipient_id, title, detail, paper_color, stamp, status, used_at, created_at")
+      .eq("space_id", v.spaceId)
       .order("created_at", { ascending: false });
     if (error) fail(error);
     return (data ?? []).map((r) => ({
@@ -399,33 +557,35 @@ export class SupabaseRepo implements Repo {
     }));
   }
 
-  async giveVoucher(input: VoucherInput) {
-    const v = await this.requireViewer();
+  async giveVoucher(spaceId: string, input: VoucherInput) {
+    const v = await this.requireSpace(spaceId);
     if (!v.partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
     const { error } = await this.sb.from("vouchers").insert({
       space_id: v.spaceId, author_id: v.me.id, recipient_id: v.partner.id,
       title: input.title, detail: input.detail, paper_color: input.paperColor, stamp: input.stamp,
     });
     if (error) fail(error, "No pudimos guardar el vale. Inténtalo nuevamente.");
-    void notifyUser(v.partner.id, "voucher", {});
+    void notifyUser(v.partner.id, "voucher", { spaceId: v.spaceId });
   }
 
   async useVoucher(id: string) {
-    const v = await this.requireViewer();
-    const { data, error } = await this.sb.from("vouchers").update({ status: "usado" }).eq("id", id).select("author_id").maybeSingle();
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("vouchers").update({ status: "usado" }).eq("id", id).eq("space_id", v.spaceId).select("author_id").maybeSingle();
     if (error) fail(error);
     if (!data) throw new RepoError("not found", "Ese vale no es tuyo para usar.");
-    if (v.partner) void notifyUser(v.partner.id, "voucher_used", {});
+    if (v.partner) void notifyUser(v.partner.id, "voucher_used", { spaceId: v.spaceId });
   }
 
   async withdrawVoucher(id: string) {
-    const { data, error } = await this.sb.from("vouchers").delete().eq("id", id).select("id").maybeSingle();
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("vouchers").delete().eq("id", id).eq("space_id", v.spaceId).select("id").maybeSingle();
     if (error) fail(error);
     if (!data) throw new RepoError("not found", "Ese vale ya se usó o no es tuyo.");
   }
 
   async exportData() {
-    const { data, error } = await this.sb.rpc("export_my_data");
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.rpc("export_my_data", { p_space: v.spaceId });
     if (error) fail(error);
     return data;
   }

@@ -35,9 +35,9 @@ const REACTION_PHRASE: Record<ReactionKind, string> = {
 };
 
 export function NoteReader({
-  note, mine, hand, signerName, heading, dateLabel, partnerName,
+  note, mine, paused, hand, signerName, heading, dateLabel, partnerName,
 }: {
-  note: NoteDetail; mine: boolean; hand: boolean; signerName: string; heading: string; dateLabel: string; partnerName: string;
+  note: NoteDetail; mine: boolean; paused: boolean; hand: boolean; signerName: string; heading: string; dateLabel: string; partnerName: string;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -148,7 +148,7 @@ export function NoteReader({
         </ViewTransition>
       )}
 
-      {opened && !mine && note.status === "sent" && (
+      {opened && !mine && !paused && note.status === "sent" && (
         <section aria-label="Responder con un gesto" className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Reacciones">
             {REACTIONS.map((k) => {
@@ -190,7 +190,7 @@ export function NoteReader({
 
       {opened && (
         <div className="flex flex-wrap gap-2 border-t border-line pt-5">
-          {!mine && (
+          {!mine && !paused && (
             <Action href={`/escribir?responder=${note.id}`} icon={<IconReply size={20} />}>Responder con otra notica</Action>
           )}
           {note.status === "sent" && (
@@ -198,9 +198,9 @@ export function NoteReader({
               {favorite ? "Guardada" : "Guardar"}
             </Action>
           )}
-          {note.status === "sent" && <Action href={`/recuerdos?desde=${note.id}`} icon={<IconMemories size={20} />}>Convertir en recuerdo</Action>}
-          {mine && <Action href={`/escribir?editar=${note.id}`} icon={<IconPen size={20} />} testId="edit-note">Editar</Action>}
-          {mine && note.status === "sent" && (
+          {!paused && note.status === "sent" && <Action href={`/recuerdos?desde=${note.id}`} icon={<IconMemories size={20} />}>Convertir en recuerdo</Action>}
+          {mine && !paused && <Action href={`/escribir?editar=${note.id}`} icon={<IconPen size={20} />} testId="edit-note">Editar</Action>}
+          {mine && !paused && note.status === "sent" && (
             <Action
               icon={<IconArchive size={20} />}
               onClick={() => start(async () => {
@@ -211,8 +211,8 @@ export function NoteReader({
               {note.archived ? "Sacar del archivo" : "Archivar"}
             </Action>
           )}
-          {mine && !confirmDelete && <Action icon={<IconTrash size={20} />} onClick={() => setConfirmDelete(true)}>Borrar</Action>}
-          {mine && confirmDelete && (
+          {mine && !paused && !confirmDelete && <Action icon={<IconTrash size={20} />} onClick={() => setConfirmDelete(true)}>Borrar</Action>}
+          {mine && !paused && confirmDelete && (
             <span className="flex flex-wrap items-center gap-2 rounded-full bg-rosa/50 py-1 pl-4 pr-1 text-[0.92rem]">
               ¿La borramos para los dos?
               <button type="button" disabled={pending} className="press min-h-10 rounded-full bg-ink px-4 text-paper" data-testid="confirm-delete"

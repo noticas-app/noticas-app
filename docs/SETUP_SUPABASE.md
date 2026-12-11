@@ -31,22 +31,38 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 1. `supabase/migrations/20261210000000_noticas.sql`
 2. `supabase/migrations/20261211000000_papeleria.sql`
 3. `supabase/migrations/20261212000000_permisos_api.sql`
+4. `supabase/migrations/20261213000000_espacios_invitaciones.sql`
+5. `supabase/migrations/20261214000000_pausa_y_borrado.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
 Comprueba en **Storage** que existe el bucket `noticas` y que **no** es público.
 
-## 3. Cerrar el registro
+### Actualizar un proyecto que ya está en uso
+
+En este orden:
+
+1. Ejecuta `20261213000000_espacios_invitaciones.sql` y después `20261214000000_pausa_y_borrado.sql`. La versión anterior de la app sigue funcionando con la base ya migrada. La versión nueva **no** funciona sin las dos.
+2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
+3. Publica el código nuevo. `vercel.json` registra la purga diaria.
+4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).
+
+Activar el registro antes de aplicar las migraciones dejaría entrar a desconocidos sin las protecciones nuevas. Tampoco conviene volver a la versión anterior de la app cuando ya haya personas con varios espacios: mezclaría sus datos.
+
+## 3. Abrir el registro
+
+Cualquiera puede crear una cuenta con Google, pero una cuenta nueva no ve nada: solo puede crear su espacio o usar una invitación.
 
 **Authentication → Sign In / Providers**:
 
-- Desactiva **Allow new users to sign up**. Debe seguir desactivado también con Google.
-- Deja activos solo **Email** y **Google** (sección 4). Desactiva los demás proveedores.
+- Activa **Allow new users to sign up**.
+- Deja **desactivado** **Allow anonymous sign-ins**, siempre. Una cuenta anónima tiene el rol `authenticated` y podría crear espacios y subir archivos sin identificarse.
+- Deja activo **Google** (sección 4). Desactiva los demás proveedores, incluido **Email**, salvo que uses el código por correo (sección 5).
 - **Confirm email**: activado.
 
 ## 4. Entrar con Google
 
-Google no crea cuentas: entra solo quien ya tiene una cuenta creada en la sección 6 con **el mismo correo** de su cuenta de Google. Supabase vincula ambas por ese correo. Cualquier otra cuenta de Google ve un mensaje de que no está invitada.
+La primera vez que alguien entra con Google se crea su cuenta, con el nombre de su perfil de Google (se puede cambiar en Perfil). Si ya existe una cuenta con el mismo correo, Supabase las vincula.
 
 En los ejemplos, `TU_REF` es la referencia de tu proyecto de Supabase y `TU-APP` el dominio de tu app.
 
@@ -54,7 +70,7 @@ En los ejemplos, `TU_REF` es la referencia de tu proyecto de Supabase y `TU-APP`
 
 1. En https://console.cloud.google.com crea un proyecto o elige uno.
 2. Abre **Google Auth Platform** y completa los datos básicos (nombre de la app y correo de contacto). En **Audience** elige **External**.
-3. Mientras la app esté en modo **Testing**, agrega en **Test users** los correos de las dos personas.
+3. Mientras la app esté en modo **Testing**, solo entran los correos agregados en **Test users**. Para abrir el registro hay que publicarla (sección 4.4).
 4. En **Data Access** bastan los permisos básicos: `openid`, `.../auth/userinfo.email` y `.../auth/userinfo.profile`.
 5. En **Clients → Create client** elige el tipo **Web application**.
 6. En **Authorized redirect URIs** agrega la dirección de Supabase, no la de la app:
@@ -83,7 +99,13 @@ En los ejemplos, `TU_REF` es la referencia de tu proyecto de Supabase y `TU-APP`
 
 Si falta una dirección, Supabase devuelve a la persona a `Site URL` y la sesión no se crea. Si usas un dominio propio, agrega también su callback.
 
-## 5. Correo con código
+### 4.4 Publicar la app de Google
+
+En **Google Auth Platform → Audience** pulsa **Publish app** para pasar de **Testing** a **In production**. Con los permisos básicos de la sección 4.1 Google no suele exigir verificación. Si agregas logotipo o permisos sensibles, puede pedirla, junto con una página de política de privacidad.
+
+## 5. Correo con código (opcional)
+
+Está oculto por defecto. Para mostrarlo, define `NEXT_PUBLIC_EMAIL_LOGIN=1` en el entorno, vuelve a publicar y activa el proveedor **Email**. Solo sirve para cuentas que ya existen y necesita un SMTP propio.
 
 La app pide un código de 6 dígitos (funciona mejor que un enlace mágico dentro de la app instalada en iPhone).
 
@@ -99,15 +121,17 @@ Asunto sugerido: `Tu código de Noticas`.
 
 Recomendado: configura SMTP propio en **Project Settings → Auth → SMTP** (Resend, Postmark…). El SMTP de prueba de Supabase tiene un límite muy bajo de correos por hora.
 
-## 6. Invitar a Iván y Laura
+## 6. Espacios e invitaciones
 
-Desde tu computador, con `.env.local` lleno:
+No hace falta ningún paso manual: quien entra sin espacio elige **Crear mi espacio** o **Tengo un código**. La invitación (enlace y código) sirve una sola vez, vence en 7 días y crear otra anula la anterior.
+
+Opcional, para crear dos cuentas y su espacio por adelantado, desde tu computador, con `.env.local` lleno:
 
 ```bash
 node --env-file=.env.local scripts/setup-space.mjs ivan@correo.com "Iván" laura@correo.com "Laura"
 ```
 
-Crea las dos cuentas confirmadas, el espacio y las dos membresías. Un tercer intento de agregar a alguien falla en la base. Para entrar con Google, usa aquí el correo de la cuenta de Google de cada persona.
+Crea las dos cuentas confirmadas, el espacio y las dos membresías. Si ya comparten un espacio no hace nada. Un tercer intento de agregar a alguien falla en la base. Para entrar con Google, usa aquí el correo de la cuenta de Google de cada persona.
 
 ## 7. Notificaciones
 
@@ -117,11 +141,23 @@ node scripts/generate-vapid.mjs
 
 Copia las dos claves a `.env.local` y a Vercel, con `VAPID_SUBJECT=mailto:tu-correo`.
 
-## 8. Avisos de sorpresas programadas
+## 8. Tareas programadas
+
+### 8.1 Purga de lo que ya cumplió su plazo
+
+`vercel.json` llama una vez al día a `/api/cron/purge`, que borra los espacios y las cuentas cuyos 7 días pasaron, con sus archivos. Vercel envía solo el `CRON_SECRET` definido en el proyecto. Repetirla no hace daño. Para comprobarla a mano:
+
+```bash
+curl -H "Authorization: Bearer TU_CRON_SECRET" https://TU-APP.vercel.app/api/cron/purge
+```
+
+Responde `ok: true` y cuántas cosas borró. Un código 500 indica que algo quedó pendiente y se reintentará.
+
+### 8.2 Avisos de sorpresas programadas
 
 Las notas programadas se **desbloquean solas** a su hora (lo decide la base). Lo que necesita un cron es el **aviso push**.
 
-`vercel.json` no define ningún cron, porque el plan Hobby de Vercel solo permite uno al día y el despliegue fallaría. Usa `pg_cron` + `pg_net` en Supabase (**Database → Extensions**, activa ambas) y, cuando ya tengas la URL de Vercel, ejecuta en SQL Editor:
+Este cron no está en `vercel.json`, porque el plan Hobby de Vercel solo permite tareas diarias. Usa `pg_cron` + `pg_net` en Supabase (**Database → Extensions**, activa ambas) y, cuando ya tengas la URL de Vercel, ejecuta en SQL Editor:
 
 ```sql
 select cron.schedule(
@@ -138,6 +174,15 @@ Guarda el `CRON_SECRET` en Vault si prefieres no dejarlo en texto dentro del job
 
 ## 9. Comprobar
 
-Con el despliegue listo, prueba «Continuar con Google» con una cuenta invitada (debe llegar a Inicio) y con otra que no lo esté (debe ver el mensaje de que no está invitada).
+Con el despliegue listo:
+
+1. Entra con una cuenta que ya tenía espacio: debe llegar a Inicio.
+2. Entra con una cuenta de Google nueva: debe ver «Empecemos».
+3. Crea un espacio, envía la invitación y acéptala desde otro teléfono.
+4. Con una persona en dos espacios, comprueba que cada uno muestra solo lo suyo.
+5. Crea un recuerdo con foto y quítalo. Las políticas nuevas exigen que Storage registre quién subió el archivo y cuentan sus archivos; esto solo se comprueba contra Supabase real.
+6. Envía una notica con un dibujo.
+7. Pausa un espacio, comprueba que la otra persona lo ve y que no puede enviar ni subir fotos; quita la pausa.
+8. Llama a la purga a mano (sección 8.1). Con una cuenta de prueba, programa su borrado, adelanta `purge_after` en la tabla `account_deletions` y vuelve a llamarla: la cuenta y sus archivos deben desaparecer.
 
 Sigue la lista «Verificación en Supabase» de `TEST_REPORT.md`. Esa verificación no se pudo hacer durante el desarrollo porque no había un proyecto disponible.

@@ -2,12 +2,13 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { supabaseConfig } from "../env";
+import { authCookieOptions, supabaseConfig } from "../env";
 
 /** Cliente con la sesión del usuario: toda consulta pasa por la RLS. */
 export async function createSupabaseServerClient() {
   const cookieStore = await cookies();
   return createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll: (toSet) => {

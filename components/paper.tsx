@@ -161,7 +161,7 @@ export function SealedCard({ sealed, viewer }: { sealed: SealedNote; viewer: Vie
   return (
     <Envelope
       color={sealed.paperColor}
-      label={`Sorpresa de ${viewer.partner?.displayName ?? ""}. Se abre ${when}`}
+      label={`Sorpresa de ${viewer.partner?.displayName ?? "tu persona"}. Se abre ${when}`}
       testId="sealed-note"
       postmark={DAY_FMT.format(new Date(sealed.deliveredAt)).replace(".", "")}
       uid={sealed.id}

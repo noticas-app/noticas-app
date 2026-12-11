@@ -1,6 +1,6 @@
 # Seguridad y privacidad
 
-Noticas guarda cosas íntimas de dos personas. El objetivo es que **solo Iván y Laura** puedan leer su espacio, que nadie (ni el otro) vea lo que todavía no debe ver, y que la app no se convierta en una herramienta de vigilancia entre ellos.
+Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cada espacio** puedan leerlo, que nadie (ni la otra) vea lo que todavía no debe ver, que nada pase de un espacio a otro y que la app no se convierta en una herramienta de vigilancia.
 
 ## Lo que la app NO hace
 
@@ -13,16 +13,27 @@ Noticas guarda cosas íntimas de dos personas. El objetivo es que **solo Iván y
 
 | Control | Dónde |
 | --- | --- |
-| Registro público desactivado | Supabase Auth (paso manual, ver `docs/SETUP_SUPABASE.md`) y `shouldCreateUser: false` en el login |
-| Solo por invitación | `scripts/setup-space.mjs` crea las cuentas con la clave de servicio |
-| Máximo 2 personas por espacio y 1 espacio por persona | Trigger `enforce_space_capacity` + `unique(user_id)` |
-| Sin enumeración de cuentas | El login responde igual exista o no el correo |
-| Límite de intentos | 5 códigos por correo cada 15 min (app) + límites propios de Supabase Auth |
-| Cuenta sin espacio | Ve «sin acceso» y no puede leer nada |
+| Registro abierto con Google | Supabase Auth (paso manual, ver `docs/SETUP_SUPABASE.md`) |
+| Cuenta sin espacio | Solo puede crear un espacio o usar una invitación; no lee datos de nadie |
+| Entrar a un espacio ajeno | Solo con una invitación, aceptada con un botón (nunca al abrir el enlace) |
+| Máximo 2 personas por espacio | Trigger `enforce_space_capacity`, que bloquea la fila del espacio |
+| Máximo 10 espacios por persona | `create_space()` y `accept_invitation()` |
+| Inicios de sesión anónimos | Deben estar desactivados en Supabase: una cuenta anónima tiene el rol `authenticated` y podría usar todo lo que usa una cuenta con Google |
+| Entrada por correo (oculta por defecto) | Nunca crea cuentas (`shouldCreateUser: false`) y responde igual exista o no el correo |
+
+## Invitaciones
+
+- Código de 12 caracteres sin letras ambiguas (60 bits), generado en la base. Solo se guarda su **hash**.
+- La tabla `space_invitations` no es accesible para usuarios: se crea, consulta y acepta con funciones `SECURITY DEFINER` con `search_path` vacío. `anon` no puede ejecutar ninguna.
+- Un solo uso (con bloqueo de fila), vence en 7 días, crear otra anula la anterior, 20 por hora y persona. Un espacio que ya fue de dos no admite más.
+- El enlace lleva el código en la ruta, así que puede quedar en registros del servidor y en el historial. Quien tenga el enlace antes que la persona invitada puede usarlo: conviene enviarlo solo a ella.
+- Mientras la persona inicia sesión, el código se guarda en una cookie `httpOnly` de una hora.
 
 ## Autorización (en la base de datos, no en el frontend)
 
 - **RLS activada en todas las tablas.** El rol `anon` no tiene ningún privilegio.
+- Cada política comprueba la membresía en el espacio **de esa fila**. Una persona en dos espacios no puede enlazar, copiar ni mover datos de uno a otro (destinatario, respuesta, recuerdo, rutas de archivos, vales, «pensé en ti»). Los perfiles solo se ven entre quienes comparten un espacio.
+- La app además acota cada lectura y escritura al espacio activo, que se valida contra las membresías.
 - Cada consulta del usuario usa su propia sesión; la RLS decide.
 - Notas: el autor ve las suyas; el destinatario solo ve notas **enviadas** cuyo `delivered_at` ya pasó.
 - `delivered_at` lo calcula un trigger; no hay permiso de UPDATE sobre esa columna, ni sobre `author_id`, `space_id` o `notified_at`.
@@ -34,14 +45,25 @@ Noticas guarda cosas íntimas de dos personas. El objetivo es que **solo Iván y
 
 - Firma: solo la persona edita la suya (`profiles.signature_path`, con `check` de formato y largo). La copia que lleva cada notica la pone un trigger `SECURITY DEFINER` al enviar; el valor que mande el cliente se ignora.
 - Vales: los ven quien regala y quien recibe. Solo quien recibe puede cambiar `status` (y solo esa columna), una vez. Quien regala puede retirarlo mientras no se haya usado. Límite de 20 por hora.
+- Unirse: el formulario envía el código que se estaba mostrando y el servidor lo vuelve a validar; abrir otro enlace en otra pestaña no cambia a qué espacio se entra.
 
-**Verificado:** 21 pruebas en `supabase/tests/rls.test.mjs` contra PostgreSQL 16, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; no hay confirmaciones de lectura; `anon` sin acceso.
+**Verificado:** 63 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; no hay confirmaciones de lectura; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 14 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron).
+
+## Pausa y borrado
+
+- Cualquiera de las dos personas puede pausar. Mientras haya alguna pausa no se crea, envía, cambia ni borra nada en ese espacio (notas, reacciones, «pensé en ti», vales, recuerdos, planes, archivos, invitaciones) y no salen avisos; todo se sigue leyendo. Lo imponen triggers y políticas restrictivas, no la interfaz.
+- Cada quien quita solo su pausa. Lo programado que no había llegado vuelve a los borradores de su autor y no se envía solo.
+- Borrar un espacio de dos necesita el pedido de una persona y la aprobación de la otra; con una sola persona basta la suya. En ambos casos hay 7 días en los que se puede cancelar. Las tablas no admiten escrituras directas: solo las funciones.
+- Borrar la cuenta se programa a 7 días; mientras tanto sus espacios están en pausa y puede cancelarlo.
+- La purga (`/api/cron/purge`, una vez al día) vuelve a comprobar la fecha y el consentimiento bajo bloqueo, así que una cancelación confirmada antes gana. El borrado ocurre entre el momento en que vence y unas 24 horas después. Los archivos se anotan en la misma transacción y se reintentan si Storage falla.
+- Una URL firmada emitida antes sigue sirviendo hasta que venza (10 minutos).
 
 ## Archivos
 
 - Bucket `noticas` **privado**, 8 MB, solo JPEG/PNG/WebP.
 - Rutas `notes/<espacio>/<nota>/…` y `memories/<espacio>/…`. Las políticas de Storage consultan la tabla `notes`, así que heredan la regla de entrega programada.
 - Acceso por **URL firmadas de 10 minutos**.
+- Máximo 300 archivos por persona, cuenten o no en una notica o recuerdo (política y trigger en `storage.objects`). Cada quien puede borrar sus archivos que no estén en uso; los de otra persona no se pueden reclamar ni borrar.
 - El servidor comprueba la firma binaria (bytes mágicos) además del tipo declarado. El cliente reduce las fotos a 1600 px y las recodifica a JPEG, lo que también elimina metadatos EXIF (incluida la ubicación) en la mayoría de navegadores. Los dibujos se envían como PNG.
 
 ## Contenido
@@ -55,18 +77,23 @@ Noticas guarda cosas íntimas de dos personas. El objetivo es que **solo Iván y
 
 | Qué | Límite | Dónde |
 | --- | --- | --- |
-| Notas | 30 por minuto | Trigger en la base (global) |
-| «Pensé en ti» | 1 cada 10 min | Trigger en la base (global) |
-| Códigos de acceso | 5 cada 15 min | Memoria del servidor (por instancia) |
-| Reacciones, recuerdos, etc. | ventana deslizante | Memoria del servidor (por instancia) |
+| Notas | 30 por minuto | Trigger en la base (la hora la pone el servidor) |
+| «Pensé en ti» | 1 cada 10 min por persona destinataria | Trigger en la base (la hora la pone el servidor) |
+| Invitaciones | 20 por hora y persona | `create_invitation()` |
+| Vales | 20 por hora | Trigger en la base y memoria del servidor |
+| Archivos | 300 por persona, 8 MB cada uno | Storage |
+| Recuerdos / planes | 500 / 200 por espacio | Trigger en la base |
+| Suscripciones push | 10 por persona (rota la más antigua) | Trigger en la base |
+| Avisos por notica | uno al entregarla y uno por la primera reacción | `notified_at`, `reaction_notified_at` |
+| Pedir / verificar código por correo | 5 / 10 cada 15 min | Memoria del servidor (por instancia) |
 
-Los límites en memoria se reinician con cada instancia de Vercel. Para dos personas es suficiente; si se quisiera un límite estricto global, habría que moverlos a una tabla o a Upstash.
+Reacciones, recuerdos y planes **no tienen límite por tiempo**; solo los topes de arriba. Los límites en memoria se reinician con cada instancia de Vercel. No hay límite al número de cuentas ni de espacios que se creen en total: con 300 archivos de 8 MB, una sola cuenta puede ocupar unos 2,4 GB, más que el plan gratuito de Supabase. Conviene vigilar el uso al abrir el registro.
 
 ## Claves
 
 - `SUPABASE_SERVICE_ROLE_KEY`, `VAPID_PRIVATE_KEY` y `CRON_SECRET` solo existen en el servidor (módulos marcados `server-only`).
 - El repositorio no contiene secretos; `.env.example` solo tiene nombres.
-- El cron exige `Authorization: Bearer <CRON_SECRET>` comparado en tiempo constante.
+- Las dos tareas programadas exigen `Authorization: Bearer <CRON_SECRET>` comparado en tiempo constante; sin la variable definida responden 401 siempre.
 
 ## Preferencias sensoriales
 
@@ -76,19 +103,24 @@ La cookie `noticas_sentidos` guarda solo preferencias de interfaz (movimiento, s
 
 El texto de los avisos nunca incluye el contenido de una nota: «Te dejaron una notica», «Una pequeña sorpresa ya se puede abrir», etc. Así nada íntimo aparece en la pantalla bloqueada. El enlace del aviso solo puede abrir rutas del mismo origen.
 
+El servidor solo envía a los servicios de push de Chrome, Firefox, Apple y Windows, por `https` y en el puerto por defecto (lo comprueban la base y el servidor), con un tiempo límite de 5 segundos.
+
 ## Dispositivo
 
 - El service worker no guarda páginas ni respuestas de API: solo estáticos públicos.
 - Los borradores sin enviar quedan en `localStorage` de ese dispositivo y se borran al enviar o al cerrar sesión. Quien tenga el teléfono desbloqueado podría verlos.
-- Las cookies de sesión son `httpOnly`, `secure` y `sameSite=lax` (las gestiona `@supabase/ssr`).
+- Las cookies de sesión de Supabase son `secure` en producción y `sameSite=lax`, pero **no** `httpOnly`: el cliente del navegador las necesita (Realtime y el flujo PKCE de Google). La protección contra su robo es la CSP y no insertar HTML de usuarios.
+- Las cookies del espacio activo y de la invitación pendiente sí son `httpOnly`.
 
 ## Control de los datos
 
-- **Exportar**: Perfil → «Descargar mis datos» (JSON con todo lo que la persona puede ver).
-- **Borrar cuenta**: Perfil → escribir «borrar». Elimina las fotos que subió y su usuario; en cascada sus notas, reacciones, favoritos, recuerdos, planes y suscripciones. Las notas que la otra persona escribió quedan con ella.
+- **Exportar**: Perfil → «Descargar mis datos» (JSON del espacio activo; en cada espacio se descarga por separado).
+- **Borrar cuenta**: Perfil (o la bienvenida, sin espacio) → escribir «borrar». A los 7 días se eliminan el usuario y, en cascada, las notas que escribió **y las que le escribieron** con sus archivos, reacciones, favoritos, vales y suscripciones, además de los espacios en los que no quede nadie. Los recuerdos (con sus fotos) y planes de espacios compartidos quedan, sin autor. En un espacio compartido pueden quedar archivos suyos que nunca llegaron a usarse.
 
 ## Pendientes conocidos
 
-- Las políticas y triggers se probaron en PostgreSQL 16 con una réplica mínima de las funciones de Supabase (`supabase/local-shim`), **no en un proyecto Supabase real**. Hay que repetir las pruebas manuales de `TEST_REPORT.md` → «Verificación en Supabase».
+- Las políticas y triggers se probaron en PostgreSQL con una réplica mínima de las funciones de Supabase (`supabase/local-shim`), **no en un proyecto Supabase real**. Hay que repetir las pruebas manuales de `TEST_REPORT.md` → «Verificación en Supabase».
 - Supabase Realtime aplica RLS a `postgres_changes`, pero no se pudo comprobar en vivo.
+- Falta comprobar en Supabase real: el trigger y las políticas sobre `storage.objects`, y que `purge_due_account()` pueda borrar en `auth.users` (si no puede, la purga falla sin borrar nada).
+- No se puede salir de un espacio sin borrarlo ni bloquear a alguien. La pausa es lo más parecido.
 - No hay protección contra alguien con acceso físico al teléfono desbloqueado (no hay PIN propio de la app).

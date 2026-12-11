@@ -49,6 +49,7 @@ const optionalText = (max: number) =>
 
 export const noteInputSchema = z
   .object({
+    spaceId: z.uuid(),
     id: z.uuid().optional(),
     content: z.string().transform(cleanText).pipe(z.string().max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
     paperColor: z.enum(PAPER_COLORS),
@@ -80,6 +81,7 @@ export const noteInputSchema = z
 export const reactionSchema = z.enum(REACTIONS).nullable();
 
 export const memorySchema = z.object({
+  spaceId: z.uuid(),
   title: z.string().transform(cleanText).pipe(z.string().min(1, "Ponle un nombre al recuerdo.").max(80)),
   description: optionalText(2000),
   anecdote: optionalText(2000),

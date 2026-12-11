@@ -76,7 +76,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
             return (
               <li key={n.id}>
                 <Envelope color={n.paperColor} href={`/notica/${n.id}`} label={`Sobre: ${n.envelopeTitle}`} stamp={n.stamp} uid={n.id}>
-                  <p className="text-[0.8125rem] text-ink-meta">{mineNote ? `Para ${viewer.partner?.displayName}` : n.isRead ? "Ya lo abriste" : "Ábrelo cuando…"}</p>
+                  <p className="text-[0.8125rem] text-ink-meta">{mineNote ? `Para ${viewer.partner?.displayName ?? "la otra persona"}` : n.isRead ? "Ya lo abriste" : "Ábrelo cuando…"}</p>
                   <p className="mt-1 font-serif text-[1.15rem] leading-snug">{n.envelopeTitle}</p>
                 </Envelope>
               </li>

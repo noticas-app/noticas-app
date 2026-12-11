@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { authCookieOptions } from "@/lib/env";
 
 const PUBLIC = ["/", "/entrar", "/sin-acceso", "/manifest.webmanifest", "/sw.js", "/offline.html"];
 
@@ -17,6 +18,7 @@ export async function proxy(request: NextRequest) {
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(url, key, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (toSet) => {
@@ -29,7 +31,8 @@ export async function proxy(request: NextRequest) {
 
   const { data } = await supabase.auth.getUser();
   const path = request.nextUrl.pathname;
-  const isPublic = PUBLIC.includes(path) || path.startsWith("/api/cron");
+  // El enlace de invitación funciona sin sesión: solo recuerda el código.
+  const isPublic = PUBLIC.includes(path) || path.startsWith("/api/cron") || path.startsWith("/invitacion/");
   if (!data.user && !isPublic) {
     if (path.startsWith("/api/")) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     const login = request.nextUrl.clone();

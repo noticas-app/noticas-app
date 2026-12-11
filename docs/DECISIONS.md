@@ -5,8 +5,8 @@
 | # | Decisión | Motivo |
 | --- | --- | --- |
 | 1 | Next.js 16.5 con `proxy.ts`, `cacheComponents` desactivado | Todo el contenido es privado y por usuario; no hay nada que cachear entre personas. |
-| 2 | Login con **código de 6 dígitos** por correo, no enlace mágico | En iPhone, un enlace abre Safari y no la app instalada; el código se escribe dentro de la app. |
-| 3 | Un espacio por persona (`unique(user_id)`) | Simplifica toda la RLS y coincide con el caso real (dos personas). |
+| 2 | Entrada con **Google**; el código de 6 dígitos por correo queda oculto (`NEXT_PUBLIC_EMAIL_LOGIN=1`) | Registro sin contraseña y sin depender de un SMTP propio. Si se activa el correo, es un código y no un enlace: en iPhone un enlace abre Safari y no la app instalada. |
+| 3 | Varios espacios por persona, de dos miembros cada uno (`spaces.kind = 'pareja'`) | La RLS comprueba la membresía fila por fila; la columna `kind` deja sitio para grupos más adelante. |
 | 4 | `delivered_at` calculado por trigger + RLS por hora | La regla «no leer antes de tiempo» vive en la base, no en la interfaz. |
 | 5 | Sobres sellados vía `sealed_notes()` | El destinatario sabe que algo viene, sin ver ni un byte del contenido. |
 | 6 | Sin confirmaciones de lectura (`note_reads` privada) | El brief prohíbe vigilancia; leer no crea obligación de responder. |
@@ -23,11 +23,17 @@
 | 17 | Sobres «Abre cuando…» vacíos | El brief prohíbe generar mensajes románticos en nombre de los usuarios. |
 | 18 | Hora de Colombia fija (UTC−5) | Colombia no tiene horario de verano. |
 | 19 | Sin analítica ni Sentry | El brief prohíbe contenido sentimental en herramientas de terceros; para dos personas no aporta. |
+| 20 | Invitaciones de un solo uso, 7 días, solo se guarda su hash | El enlace se puede compartir por cualquier chat sin que la base guarde un secreto utilizable. |
+| 21 | Un espacio que ya fue de dos no admite otra invitación | Quien llegue después no debe heredar lo que otra persona escribió. |
+| 22 | Pausa en lugar de «salir»; cada quien quita solo la suya | Frena al instante sin que nadie pueda destruir lo de los dos por su cuenta. |
+| 23 | Lo programado vuelve a borradores al pausar | Nada llega durante la pausa ni de sorpresa meses después; quien lo escribió decide. |
+| 24 | Borrar un espacio exige a las dos personas y 7 días; la cuenta, 7 días | Hay tiempo para arrepentirse y descargar los datos. |
+| 25 | El borrado pendiente de un espacio no lo pausa | Pausar es una decisión aparte, que cualquiera puede tomar. |
 
 ## Limitaciones del entorno de desarrollo
 
 - **No había proyecto Supabase.** Auth, Realtime, Storage y Push con Supabase real están escritos pero **no probados en vivo**. La lógica de autorización sí se probó en PostgreSQL 16 con una réplica mínima de las funciones de Supabase.
-- **WebKit no se pudo instalar** (descarga bloqueada). Las pruebas de Playwright corrieron solo en Chromium. El proyecto WebKit está listo: `PW_WEBKIT=1 npx playwright test`.
+- **WebKit no se pudo instalar** (descarga bloqueada). Las pruebas de Playwright corrieron solo en Chromium. El proyecto WebKit está listo: `PW_WEBKIT=1 npx playwright test`. Ojo: WebKit puede rechazar las cookies `secure` sobre `http://localhost`.
 - **No se probó en teléfonos reales**, ni la instalación de la PWA ni la llegada de avisos.
 - Las métricas de rendimiento son de laboratorio (servidor local, red y CPU simuladas), no de usuarios reales.
 
@@ -38,4 +44,6 @@
 - Si las dos personas editan el mismo recuerdo a la vez, gana el último guardado.
 - No hay modo oscuro (el papel crema es parte de la identidad; podría añadirse una versión «escritorio de noche»).
 - Los adjuntos son solo imágenes (foto o dibujo); la música va como enlace.
-- Borrar la cuenta no borra las notas que escribió la otra persona.
+- Borrar la cuenta borra las notas que escribió esa persona y también las que le escribieron.
+- No se puede salir de un espacio dejando lo demás como está: se pausa, se oculta o se borra entre los dos.
+- Si la otra persona no responde, un espacio de dos no se puede borrar; solo pausar y ocultar.

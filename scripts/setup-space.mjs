@@ -25,6 +25,11 @@ async function ensureUser(email, displayName) {
 
 const a = await ensureUser(emailA, nameA);
 const b = await ensureUser(emailB, nameB);
+// Una persona puede estar en varios espacios: se evita duplicar el de esta pareja.
+const { data: memberships, error: e0 } = await admin.from("space_members").select("space_id, user_id").in("user_id", [a, b]);
+if (e0) throw e0;
+const shared = memberships.find((m) => m.user_id === a && memberships.some((o) => o.user_id === b && o.space_id === m.space_id));
+if (shared) { console.log("Esas dos cuentas ya comparten un espacio:", shared.space_id); process.exit(0); }
 const { data: space, error: e1 } = await admin.from("spaces").insert({ created_by: a, name: "Nuestro rinconcito" }).select("id").single();
 if (e1) throw e1;
 const { error: e2 } = await admin.from("space_members").insert([{ space_id: space.id, user_id: a }, { space_id: space.id, user_id: b }]);

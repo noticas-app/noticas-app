@@ -5,12 +5,15 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getRepo, RepoError } from "@/lib/data";
-import { isPreviewMode } from "@/lib/env";
+import { emailLoginEnabled, isPreviewMode } from "@/lib/env";
+import { normalizeInviteCode } from "@/lib/invitations";
+import { isPushEndpoint } from "@/lib/push-endpoint";
+import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
-import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { cleanSignaturePath, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
-import type { UploadFile } from "@/lib/types";
+import type { Invitation, UploadFile } from "@/lib/types";
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -83,8 +86,8 @@ export async function favoriteAction(id: string, favorite: boolean) {
   return run(async () => { await (await getRepo()).setFavorite(uuid.parse(id), Boolean(favorite)); return {}; });
 }
 
-export async function nudgeAction() {
-  return run(async () => { await (await getRepo()).sendNudge(); return {}; });
+export async function nudgeAction(spaceId: string) {
+  return run(async () => { await (await getRepo()).sendNudge(uuid.parse(spaceId)); return {}; });
 }
 
 // ------------------------------------------------------ Recuerdos y planes
@@ -92,6 +95,7 @@ export async function nudgeAction() {
 export async function createMemoryAction(formData: FormData) {
   return run(async () => {
     const input = memorySchema.parse({
+      spaceId: formData.get("spaceId") ?? "",
       title: formData.get("title") ?? "",
       description: formData.get("description") || null,
       anecdote: formData.get("anecdote") || null,
@@ -109,8 +113,8 @@ export async function deleteMemoryAction(id: string) {
   return run(async () => { await (await getRepo()).deleteMemory(uuid.parse(id)); return {}; });
 }
 
-export async function addPlanAction(description: string) {
-  return run(async () => { await (await getRepo()).addPlan(planSchema.parse(description)); return {}; });
+export async function addPlanAction(spaceId: string, description: string) {
+  return run(async () => { await (await getRepo()).addPlan(uuid.parse(spaceId), planSchema.parse(description)); return {}; });
 }
 
 export async function togglePlanAction(id: string, done: boolean) {
@@ -149,10 +153,10 @@ export async function setSensoryAction(prefs: unknown) {
 
 // ---------------------------------------------------------------- Vales
 
-export async function giveVoucherAction(input: unknown) {
+export async function giveVoucherAction(spaceId: string, input: unknown) {
   return run(async () => {
     if (!rateLimit(await clientKey("vale"), 20, 60 * 60 * 1000)) throw new RepoError("rate", "Demasiados vales seguidos. Intenta en un rato.");
-    await (await getRepo()).giveVoucher(voucherSchema.parse(input));
+    await (await getRepo()).giveVoucher(uuid.parse(spaceId), voucherSchema.parse(input));
     return {};
   });
 }
@@ -177,7 +181,7 @@ export async function updateProfileAction(displayName: string, handwriting: bool
 }
 
 const pushSchema = z.object({
-  endpoint: z.url().startsWith("https://").max(1000),
+  endpoint: z.string().refine(isPushEndpoint, "No reconocemos el servicio de avisos de este navegador."),
   keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
 });
 
@@ -207,25 +211,132 @@ export async function removePushSubscriptionAction(endpoint: string) {
   });
 }
 
+// ------------------------------------------------- Espacios e invitaciones
+
+/** Crea un espacio, lo deja activo y devuelve su primera invitación. */
+export async function createSpaceAction(): Promise<ActionResult<{ invitation: Invitation | null; spaceId: string }>> {
+  return run(async () => {
+    const repo = await getRepo();
+    const { spaceId } = await repo.createSpace();
+    await setActiveSpace(spaceId);
+    // Si la invitación falla, el espacio ya existe: se puede crear desde Inicio.
+    const invitation = await repo.createInvitation(spaceId).catch(() => null);
+    return { spaceId, invitation };
+  }, "No pudimos crear tu espacio. Inténtalo nuevamente.");
+}
+
+export async function createInvitationAction(spaceId: string): Promise<ActionResult<{ invitation: Invitation }>> {
+  return run(async () => ({ invitation: await (await getRepo()).createInvitation(uuid.parse(spaceId)) }),
+    "No pudimos crear la invitación. Inténtalo nuevamente.");
+}
+
+/** Cambia de espacio. Solo entre los propios y hacia destinos fijos. */
+export async function switchSpaceAction(formData: FormData) {
+  const repo = await getRepo();
+  const viewer = await repo.getViewer();
+  const spaceId = uuid.safeParse(formData.get("spaceId"));
+  if (!viewer || !spaceId.success || !viewer.spaces.some((s) => s.id === spaceId.data)) redirect("/inicio");
+  await setActiveSpace(spaceId.data);
+  // Desde /unirme, cuando la persona ya era parte del espacio invitado.
+  if (formData.get("olvidar") === "invitacion") await forgetInvite();
+  revalidatePath("/", "layout");
+  const note = uuid.safeParse(formData.get("nota"));
+  redirect(note.success ? `/notica/${note.data}` : spaceDestination(String(formData.get("a") ?? "")));
+}
+
+/** «Tengo un código»: lo recuerda y lleva a la confirmación; no une a nadie. */
+export async function enterCodeAction(raw: string): Promise<ActionResult> {
+  const code = normalizeInviteCode(raw);
+  if (!code) return { ok: false, error: "Ese código no parece completo. Son 12 letras y números." };
+  await rememberInvite(code);
+  redirect("/unirme");
+}
+
+/**
+ * Acepta exactamente la invitación que se vio en pantalla: el código viaja con
+ * el botón, no se toma de la cookie (otra pestaña pudo cambiarla).
+ */
+export async function acceptInvitationAction(shown: string): Promise<ActionResult> {
+  const code = normalizeInviteCode(String(shown));
+  if (!code) return { ok: false, error: "Esa invitación ya no sirve. Pide una nueva." };
+  const result = await run(async () => {
+    const { spaceId } = await (await getRepo()).acceptInvitation(code);
+    await setActiveSpace(spaceId);
+    if ((await readPendingInvite()) === code) await forgetInvite();
+    return {};
+  }, "No pudimos unirte a ese espacio. Inténtalo nuevamente.");
+  if (!result.ok) return result;
+  redirect("/inicio");
+}
+
+export async function dismissInvitationAction() {
+  await forgetInvite();
+  redirect("/inicio");
+}
+
+// -------------------------------------- Pausar, ocultar y borrar espacios
+
+type SpaceOp = "pauseSpace" | "resumeSpace" | "hideSpace" | "requestSpaceDeletion" | "approveSpaceDeletion" | "cancelSpaceDeletion";
+
+// La base comprueba que quien llama sea parte de ese espacio.
+function manageSpace(op: SpaceOp, spaceId: string) {
+  return run(async () => { await (await getRepo())[op](uuid.parse(spaceId)); return {}; });
+}
+
+export async function pauseSpaceAction(spaceId: string) { return manageSpace("pauseSpace", spaceId); }
+export async function resumeSpaceAction(spaceId: string) { return manageSpace("resumeSpace", spaceId); }
+export async function hideSpaceAction(spaceId: string) { return manageSpace("hideSpace", spaceId); }
+export async function requestSpaceDeletionAction(spaceId: string) { return manageSpace("requestSpaceDeletion", spaceId); }
+export async function approveSpaceDeletionAction(spaceId: string) { return manageSpace("approveSpaceDeletion", spaceId); }
+export async function cancelSpaceDeletionAction(spaceId: string) { return manageSpace("cancelSpaceDeletion", spaceId); }
+
+export async function unhideSpaceAction(spaceId: string) {
+  return run(async () => {
+    const id = uuid.parse(spaceId);
+    await (await getRepo()).unhideSpace(id);
+    await setActiveSpace(id);
+    return {};
+  });
+}
+
+/** «Seguir en este espacio» desde una pestaña que quedó atrás. */
+export async function stayInSpaceAction(spaceId: string): Promise<ActionResult> {
+  const viewer = await (await getRepo()).getViewer();
+  const id = uuid.safeParse(spaceId);
+  if (!id.success || !viewer?.spaces.some((s) => s.id === id.data)) return { ok: false, error: "Ese espacio ya no está en tu lista." };
+  await setActiveSpace(id.data);
+  return { ok: true };
+}
+
+export async function scheduleAccountDeletionAction(confirmation: string): Promise<ActionResult> {
+  if (String(confirmation).trim().toLowerCase() !== "borrar") return { ok: false, error: "Escribe «borrar» para confirmar." };
+  return run(async () => { await (await getRepo()).scheduleAccountDeletion(); return {}; });
+}
+
+export async function cancelAccountDeletionAction() {
+  return run(async () => { await (await getRepo()).cancelAccountDeletion(); return {}; });
+}
+
 // ------------------------------------------------------- Autenticación
 
 const emailSchema = z.email("Revisa el correo, parece incompleto.").max(254).transform((v) => v.trim().toLowerCase());
 
-/** Envía un código de un solo uso. Nunca crea usuarios: solo invitados. */
+/** Envía un código de un solo uso a una cuenta que ya existe. Nunca crea usuarios. */
 export async function sendCodeAction(email: string): Promise<ActionResult> {
   if (isPreviewMode()) return { ok: false, error: "En la vista previa se entra con los botones de abajo." };
+  if (!emailLoginEnabled) return { ok: false, error: "La entrada por correo no está disponible. Usa Google." };
   const parsed = emailSchema.safeParse(email);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   if (!rateLimit(await clientKey("otp"), 5, 15 * 60e3)) return { ok: false, error: "Ya pediste varios códigos. Espera unos minutos." };
   const sb = await createSupabaseServerClient();
   const { error } = await sb.auth.signInWithOtp({ email: parsed.data, options: { shouldCreateUser: false } });
-  // Misma respuesta exista o no la cuenta, para no revelar quién está invitado.
+  // Misma respuesta exista o no la cuenta, para no revelar quién usa Noticas.
   if (error && error.status !== 422 && error.status !== 400) console.error("[noticas] otp error", error.status);
   return { ok: true };
 }
 
 export async function verifyCodeAction(email: string, code: string): Promise<ActionResult> {
-  if (isPreviewMode()) return { ok: false, error: "No disponible en la vista previa." };
+  if (isPreviewMode() || !emailLoginEnabled) return { ok: false, error: "La entrada por correo no está disponible." };
   const parsedEmail = emailSchema.safeParse(email);
   const parsedCode = z.string().regex(/^\d{6,10}$/).safeParse(code.trim());
   if (!parsedEmail.success || !parsedCode.success) return { ok: false, error: "Ese código no parece correcto." };
@@ -233,7 +344,7 @@ export async function verifyCodeAction(email: string, code: string): Promise<Act
   const sb = await createSupabaseServerClient();
   const { error } = await sb.auth.verifyOtp({ email: parsedEmail.data, token: parsedCode.data, type: "email" });
   if (error) return { ok: false, error: "Ese código no funcionó o ya expiró. Pide uno nuevo." };
-  redirect("/inicio");
+  redirect(await afterSignInPath());
 }
 
 export async function previewSignInAction(who: string) {
@@ -241,10 +352,10 @@ export async function previewSignInAction(who: string) {
   const { PREVIEW_COOKIE } = await import("@/lib/data/preview-repo");
   const value = z.enum(["ivan", "laura", "extrano"]).parse(who);
   (await cookies()).set(PREVIEW_COOKIE, value, { httpOnly: true, sameSite: "lax", path: "/" });
-  redirect("/inicio");
+  redirect(await afterSignInPath());
 }
 
-export async function signOutAction() {
+async function endSession() {
   if (isPreviewMode()) {
     const { PREVIEW_COOKIE } = await import("@/lib/data/preview-repo");
     (await cookies()).delete(PREVIEW_COOKIE);
@@ -252,26 +363,17 @@ export async function signOutAction() {
     const sb = await createSupabaseServerClient();
     await sb.auth.signOut();
   }
+  await clearActiveSpace();
+}
+
+export async function signOutAction() {
+  await endSession();
+  await forgetInvite();
   redirect("/");
 }
 
-/** Borra la cuenta y, en cascada, todo lo que la persona escribió. */
-export async function deleteAccountAction(confirmation: string): Promise<ActionResult> {
-  if (confirmation.trim().toLowerCase() !== "borrar") return { ok: false, error: "Escribe «borrar» para confirmar." };
-  if (isPreviewMode()) return { ok: false, error: "En la vista previa no se borran cuentas." };
-  const repo = await getRepo();
-  const v = await repo.getViewer();
-  if (!v) return { ok: false, error: "Tu sesión expiró." };
-  try {
-    const admin = createSupabaseAdminClient();
-    const { data: paths } = await admin.from("note_attachments").select("storage_path, notes!inner(author_id)").eq("notes.author_id", v.me.id);
-    if (paths?.length) await admin.storage.from("noticas").remove(paths.map((p) => p.storage_path));
-    const { error } = await admin.auth.admin.deleteUser(v.me.id);
-    if (error) throw error;
-  } catch {
-    return { ok: false, error: "No pudimos borrar tu cuenta. Inténtalo nuevamente." };
-  }
-  const sb = await createSupabaseServerClient();
-  await sb.auth.signOut();
-  redirect("/");
+/** Salir para entrar con otra cuenta, conservando la invitación pendiente. */
+export async function switchAccountAction() {
+  await endSession();
+  redirect("/entrar");
 }

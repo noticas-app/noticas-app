@@ -1,7 +1,7 @@
 // Códigos propios que viajan en /entrar?error=…. El texto del proveedor nunca
 // se refleja en la página: solo estos mensajes fijos.
 const MESSAGES = {
-  no_invitado: "Esa cuenta de Google no está invitada a Noticas. Prueba con el correo con el que te invitaron.",
+  no_invitado: "No pudimos crear tu cuenta: el registro no está disponible en este momento. Inténtalo más tarde.",
   cancelado: "No se completó la entrada con Google. Puedes intentarlo de nuevo.",
   google: "No pudimos entrar con Google. Inténtalo nuevamente.",
 };
@@ -13,7 +13,7 @@ export function oauthErrorFromParams(params: URLSearchParams): OAuthError | null
   const error = params.get("error");
   const code = params.get("error_code");
   if (!error && !code) return null;
-  // Con el registro cerrado, una cuenta no creada de antemano llega así.
+  // Solo ocurre si el proyecto de Supabase tiene el registro desactivado.
   if (code === "signup_disabled") return "no_invitado";
   if (error === "access_denied" && !code) return "cancelado";
   return "google";

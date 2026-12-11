@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AmbientMark, IlluBox, IlluEnvelope, IlluPencilNote, IlluTicket } from "@/components/illustrations";
+import { InvitePanel } from "@/components/InvitePanel";
 import { Wordmark } from "@/components/Logo";
 import { NoteWall } from "@/components/NoteWall";
 import { NudgeButton } from "@/components/NudgeButton";
@@ -20,7 +21,9 @@ function isToday(iso: string | null) {
 
 export default async function HomePage() {
   const repo = await getRepo();
-  const viewer = (await repo.getViewer())!;
+  const viewer = await repo.getViewer();
+  // Sin espacio, el layout redirige; aquí no hay nada que consultar.
+  if (!viewer) return null;
   const [received, sent, sealed, nudge, prefs] = await Promise.all([
     repo.listReceived({ limit: 40 }),
     repo.listSent({ limit: 20 }),
@@ -66,16 +69,23 @@ export default async function HomePage() {
             </div>
           )}
         </div>
-        {viewer.partner && <div><NudgeButton partnerName={partner} /></div>}
+        {viewer.partner && !viewer.space.paused && <div><NudgeButton spaceId={viewer.spaceId} partnerName={partner} /></div>}
       </header>
 
       {!viewer.partner && (
-        <p className="paper paper-crema mt-10 max-w-prose p-6 font-serif text-[1.05rem]">
-          Tu rinconcito está listo. En cuanto la otra persona acepte la invitación, aquí empezarán a aparecer sus noticas.
-        </p>
+        <section className="paper paper-crema mt-10 flex max-w-prose flex-col gap-4 p-6" data-testid="no-partner">
+          {viewer.space.neverPaired ? (
+            <>
+              <p className="font-serif text-[1.05rem]">Tu rinconcito está listo. En cuanto la otra persona acepte la invitación, aquí empezarán a aparecer sus noticas.</p>
+              {viewer.canInvite && <InvitePanel spaceId={viewer.spaceId} />}
+            </>
+          ) : (
+            <p className="font-serif text-[1.05rem]">La otra persona ya no está en este espacio. Para compartir con alguien, agrega otro espacio desde el selector de arriba.</p>
+          )}
+        </section>
       )}
 
-      {empty && viewer.partner && (
+      {empty && viewer.partner && !viewer.space.paused && (
         <section className="mt-12 flex flex-col items-start gap-5" data-testid="empty-home">
           <IlluPencilNote size={128} />
           <p className="max-w-[22ch] font-serif text-[1.6rem] leading-snug">

@@ -184,12 +184,13 @@ test('reacciones: la base permite crearlas y cambiar solo el tipo', async () => 
   await assert.rejects(as(LAURA, (c) => c.query(`update public.note_reactions set note_id = note_id where note_id = $1`, [n.id])), /permission denied/);
 });
 
-test('las fotos solo se pueden borrar mientras su nota o recuerdo existe', async () => {
+test('las fotos las borra quien las puso, esté o no en uso', async () => {
   const n = await newNote(IVAN, LAURA);
   const notePath = `notes/${SPACE}/${n.id}/borrar.jpg`;
   const memoryPath = `memories/${SPACE}/borrar.jpg`;
   await as(IVAN, async (c) => {
-    await c.query(`insert into storage.objects (bucket_id, name) values ('noticas', $1), ('noticas', $2)`, [notePath, memoryPath]);
+    // Storage guarda en owner_id a quien sube el archivo.
+    await c.query(`insert into storage.objects (bucket_id, name, owner_id) values ('noticas', $1, $3), ('noticas', $2, $3)`, [notePath, memoryPath, IVAN]);
     await c.query(`insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'Paseo',$3)`, [SPACE, IVAN, memoryPath]);
   }, { commit: true });
   const remove = (user, path) => as(user, async (c) => (await c.query(`delete from storage.objects where name = $1`, [path])).rowCount);
@@ -203,8 +204,10 @@ test('las fotos solo se pueden borrar mientras su nota o recuerdo existe', async
     await c.query(`delete from public.notes where id = $1`, [n.id]);
     await c.query(`delete from public.memories where photo_path = $1`, [memoryPath]);
   }, { commit: true });
-  assert.equal(await remove(IVAN, notePath), 0, 'sin la nota, el archivo queda huérfano');
-  assert.equal(await remove(IVAN, memoryPath), 0, 'sin el recuerdo, la foto queda huérfana');
+  assert.equal(await remove(LAURA, notePath), 0);
+  assert.equal(await remove(LAURA, memoryPath), 0);
+  assert.equal(await remove(IVAN, notePath), 1, 'quien subió limpia lo que ya nada usa');
+  assert.equal(await remove(IVAN, memoryPath), 1);
   await db.query(`delete from storage.objects where name in ($1, $2)`, [notePath, memoryPath]);
 });
 
@@ -291,7 +294,7 @@ test('recuerdos y planes compartidos solo dentro del espacio', async () => {
 });
 
 test('suscripciones push y preferencias son privadas', async () => {
-  await as(LAURA, (c) => c.query(`insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values ($1,'https://push.example.test/abc','k','a')`, [LAURA]), { commit: true });
+  await as(LAURA, (c) => c.query(`insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values ($1,'https://fcm.googleapis.com/fcm/send/abc','k','a')`, [LAURA]), { commit: true });
   const ivan = await as(IVAN, (c) => rows(c, `select id from public.push_subscriptions`));
   assert.equal(ivan.length, 0);
   const prefs = await as(IVAN, (c) => rows(c, `select user_id from public.notification_preferences`));
@@ -379,4 +382,353 @@ test('vales: se regalan solo a la pareja; solo quien lo recibe lo usa, una vez',
   assert.equal(del.rowCount, 0);
   // anon no ve nada.
   await assert.rejects(as(null, (c) => c.query(`select * from public.vouchers`), { role: 'anon' }), /permission denied/);
+});
+
+// ---------------------------------------------------------------------
+// Varios espacios, invitaciones y registro abierto
+// ---------------------------------------------------------------------
+// Personas propias de este bloque, para no depender de los datos de arriba:
+// Ana comparte un espacio con Beto (AB) y otro con Carla (AC).
+const ANA = '00000000-0000-4000-8000-0000000000a1';
+const BETO = '00000000-0000-4000-8000-0000000000b1';
+const CARLA = '00000000-0000-4000-8000-0000000000c1';
+let AB; let AC;
+let userSeq = 0;
+
+async function newUser(meta = {}, email) {
+  userSeq += 1;
+  const id = `00000000-0000-4000-9000-${String(userSeq).padStart(12, '0')}`;
+  await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1,$2,$3)`,
+    [id, email === undefined ? `persona${userSeq}@example.test` : email, JSON.stringify(meta)]);
+  return id;
+}
+
+const call = (user, sql, params) => as(user, async (c) => (await c.query(sql, params)).rows, { commit: true });
+const createSpace = async (user) => (await call(user, `select public.create_space() as id`))[0].id;
+const invite = async (user, space) => (await call(user, `select * from public.create_invitation($1)`, [space]))[0];
+const preview = async (user, code) => (await call(user, `select * from public.preview_invitation($1)`, [code]))[0];
+const accept = async (user, code) => (await call(user, `select public.accept_invitation($1) as id`, [code]))[0].id;
+const members = async (space) => (await db.query(`select user_id from public.space_members where space_id = $1`, [space])).rows.length;
+const insertNote = (author, space, recipient, extra = {}) => {
+  const fields = { space_id: space, author_id: author, recipient_id: recipient, content: 'Hola', status: 'sent', ...extra };
+  const keys = Object.keys(fields);
+  return call(author, `insert into public.notes (${keys.join(',')}) values (${keys.map((_, i) => `$${i + 1}`).join(',')}) returning *`,
+    Object.values(fields)).then((r) => r[0]);
+};
+const upload = (user, name) => call(user, `insert into storage.objects (bucket_id, name, owner_id) values ('noticas', $1, $2)`, [name, user]);
+
+test('registro: el nombre sale de Google cuando no viene el propio', async () => {
+  const name = async (meta, email) => (await db.query(`select display_name from public.profiles where id = $1`, [await newUser(meta, email)])).rows[0].display_name;
+  assert.equal(await name({ full_name: 'María Fernanda Ruiz', name: 'Mafe' }), 'María Fernanda Ruiz');
+  assert.equal(await name({ name: 'Mafe' }), 'Mafe');
+  assert.equal(await name({ display_name: 'Mía', full_name: 'Otra' }), 'Mía');
+  assert.equal(await name({ full_name: '   ' }, 'solo.correo@example.test'), 'solo.correo');
+  assert.equal(await name({ full_name: 'x'.repeat(39) + ' yz' }), 'x'.repeat(39));
+  assert.equal((await name({ full_name: 'a'.repeat(120) })).length, 40);
+  assert.equal(await name({ full_name: '\n\t' }, null), 'Sin nombre');
+});
+
+test('invitaciones: crear, ver y aceptar; solo se guarda el hash', async () => {
+  await db.query(`insert into auth.users (id, email, raw_user_meta_data) values
+    ($1, 'ana@example.test', '{"full_name":"Ana"}'),
+    ($2, 'beto@example.test', '{"full_name":"Beto"}'),
+    ($3, 'carla@example.test', '{"full_name":"Carla"}')`, [ANA, BETO, CARLA]);
+
+  AB = await createSpace(ANA);
+  assert.equal(await members(AB), 1);
+  const inv = await invite(ANA, AB);
+  assert.match(inv.code, /^[2-9A-HJ-NP-Z]{12}$/, '12 símbolos de un alfabeto de 32: 60 bits');
+  const days = (inv.expires_at.getTime() - Date.now()) / 86400e3;
+  assert.ok(days > 6.9 && days <= 7, 'vence en 7 días');
+
+  const stored = (await db.query(`select code_hash = sha256(convert_to($2,'UTF8')) as hashed, to_jsonb(i)::text as raw
+    from public.space_invitations i where space_id = $1`, [AB, inv.code])).rows[0];
+  assert.equal(stored.hashed, true);
+  assert.ok(!stored.raw.includes(inv.code), 'el código en claro no se guarda');
+
+  // Acepta mayúsculas, minúsculas, espacios y guiones.
+  const typed = ` ${inv.code.slice(0, 4).toLowerCase()}-${inv.code.slice(4, 8)} ${inv.code.slice(8)} `;
+  assert.deepEqual(await preview(BETO, typed), { status: 'ok', inviter_name: 'Ana', space_id: null });
+  assert.equal(await members(AB), 1, 'ver la invitación no une a nadie');
+  assert.equal(await accept(BETO, typed), AB);
+  assert.equal(await members(AB), 2);
+
+  AC = await createSpace(ANA);
+  assert.equal(await accept(CARLA, (await invite(ANA, AC)).code), AC);
+});
+
+test('invitaciones: un solo uso, vencimiento, anulación, aceptarse a sí mismo y cupo', async () => {
+  const host = await newUser({ name: 'Anfitriona' });
+  const guest = await newUser();
+  const late = await newUser();
+  const space = await createSpace(host);
+
+  const first = await invite(host, space);
+  const second = await invite(host, space);
+  assert.equal((await preview(guest, first.code)).status, 'invalid', 'la anterior queda anulada');
+  await assert.rejects(accept(guest, first.code), /ya no sirve/);
+
+  await assert.rejects(accept(host, second.code), /Ya haces parte/);
+  assert.deepEqual(await preview(host, second.code), { status: 'member', inviter_name: null, space_id: space });
+
+  await db.query(`update public.space_invitations set expires_at = now() - interval '1 second' where space_id = $1 and revoked_at is null`, [space]);
+  assert.equal((await preview(guest, second.code)).status, 'invalid');
+  await assert.rejects(accept(guest, second.code), /ya no sirve/);
+
+  const third = await invite(host, space);
+  await accept(guest, third.code);
+  await assert.rejects(accept(late, third.code), /ya no sirve/);
+  assert.equal((await preview(late, third.code)).status, 'invalid');
+  await assert.rejects(accept(guest, third.code), /Ya haces parte/);
+  assert.equal(await members(space), 2);
+
+  // Espacio lleno: no se crean invitaciones, y una forzada tampoco entra.
+  await assert.rejects(invite(host, space), /ya no admite/);
+  await db.query(`insert into public.space_invitations (space_id, created_by, code_hash, expires_at)
+    values ($1,$2, sha256(convert_to('ABCDEFGHJKLM','UTF8')), now() + interval '1 day')`, [space, host]);
+  await assert.rejects(accept(late, 'ABCDEFGHJKLM'), /ya no sirve/);
+
+  for (const bad of ['', 'ABC', 'ABCDEFGHJKL0', null, 'Z'.repeat(5000)]) {
+    assert.equal((await preview(late, bad)).status, 'invalid');
+    await assert.rejects(accept(late, bad), /ya no sirve/);
+  }
+  await assert.rejects(invite(late, space), /No haces parte/);
+});
+
+test('invitaciones: la tabla es inaccesible y anon no puede ejecutar nada', async () => {
+  for (const sql of [
+    `select * from public.space_invitations`,
+    `insert into public.space_invitations (space_id, created_by, code_hash, expires_at) values ('${AB}','${ANA}','\\x00', now())`,
+    `update public.space_invitations set accepted_at = null`,
+    `delete from public.space_invitations`,
+  ]) await assert.rejects(call(ANA, sql), /permission denied/);
+
+  const anon = (sql) => as(null, (c) => c.query(sql), { role: 'anon' });
+  for (const sql of [
+    `select * from public.space_invitations`,
+    `select public.create_space()`,
+    `select * from public.create_invitation('${AB}')`,
+    `select * from public.preview_invitation('ABCDEFGHJKLM')`,
+    `select public.accept_invitation('ABCDEFGHJKLM')`,
+    `select * from public.my_space_ids()`,
+    `select public.shares_space_with('${ANA}')`,
+    `select * from public.sealed_notes()`,
+    `select public.export_my_data()`,
+  ]) await assert.rejects(anon(sql), /permission denied/, sql);
+
+  // Ningún usuario puede meterse a un espacio escribiendo la tabla.
+  await assert.rejects(call(CARLA, `insert into public.space_members (space_id, user_id) values ($1,$2)`, [AB, CARLA]), /permission denied/);
+  await assert.rejects(call(ANA, `update public.spaces set paired_at = null where id = $1`, [AB]), /permission denied/);
+  await assert.rejects(call(CARLA, `select public.is_member($1,$2)`, [AB, BETO]), /permission denied/);
+});
+
+test('funciones: anon sin EXECUTE y toda SECURITY DEFINER fija su search_path', async () => {
+  const fns = (await db.query(`
+    select p.proname, p.prosecdef, p.proconfig, has_function_privilege('anon', p.oid, 'execute') as anon
+    from pg_proc p
+    where p.pronamespace = 'public'::regnamespace
+      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')`)).rows;
+  assert.ok(fns.length > 10);
+  assert.deepEqual(fns.filter((f) => f.anon).map((f) => f.proname), []);
+  assert.deepEqual(fns.filter((f) => f.prosecdef && !f.proconfig?.some((c) => c.startsWith('search_path='))).map((f) => f.proname), []);
+  assert.deepEqual(fns.filter((f) => ['my_space_id', 'my_partner_id'].includes(f.proname)), []);
+});
+
+test('invitaciones: dos personas a la vez con el mismo código; entra una sola', async () => {
+  const [host, one, two] = [await newUser(), await newUser(), await newUser()];
+  const space = await createSpace(host);
+  const { code } = await invite(host, space);
+
+  const open = async (user) => {
+    const c = await db.connect();
+    await c.query('begin');
+    await c.query('set local role authenticated');
+    await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: user, role: 'authenticated' })]);
+    return c;
+  };
+  const a = await open(one);
+  const b = await open(two);
+  try {
+    await a.query(`select public.accept_invitation($1)`, [code]);
+    // b queda esperando el bloqueo hasta que a confirme.
+    const pending = b.query(`select public.accept_invitation($1)`, [code]).then(() => null, (e) => e);
+    await new Promise((r) => setTimeout(r, 200));
+    await a.query('commit');
+    const error = await pending;
+    assert.match(error?.message ?? 'sin error', /ya no sirve/);
+  } finally {
+    await a.query('rollback').catch(() => {});
+    await b.query('rollback').catch(() => {});
+    a.release(); b.release();
+  }
+  assert.equal(await members(space), 2);
+});
+
+test('cupo: dos altas simultáneas en el mismo espacio no lo desbordan', async () => {
+  const [host, one, two] = [await newUser(), await newUser(), await newUser()];
+  const space = await createSpace(host);
+  const a = await db.connect();
+  const b = await db.connect();
+  try {
+    await a.query('begin');
+    await b.query('begin');
+    await a.query(`insert into public.space_members (space_id, user_id) values ($1,$2)`, [space, one]);
+    const pending = b.query(`insert into public.space_members (space_id, user_id) values ($1,$2)`, [space, two]).then(() => null, (e) => e);
+    await new Promise((r) => setTimeout(r, 200));
+    await a.query('commit');
+    assert.match((await pending)?.message ?? 'sin error', /dos integrantes/);
+  } finally {
+    await b.query('rollback').catch(() => {});
+    a.release(); b.release();
+  }
+  assert.equal(await members(space), 2);
+});
+
+test('scripts/setup-space.mjs: service_role crea el espacio y sus dos integrantes de una vez', async () => {
+  const [one, two, three] = [await newUser(), await newUser(), await newUser()];
+  const space = await asService(async (c) => {
+    const { id } = (await c.query(`insert into public.spaces (created_by, name) values ($1,'Nuestro rinconcito') returning id`, [one])).rows[0];
+    await c.query(`insert into public.space_members (space_id, user_id) values ($1,$2),($1,$3)`, [id, one, two]);
+    return id;
+  });
+  const row = (await db.query(`select kind, paired_at from public.spaces where id = $1`, [space])).rows[0];
+  assert.equal(row.kind, 'pareja');
+  assert.ok(row.paired_at);
+  await assert.rejects(asService((c) => c.query(`insert into public.space_members (space_id, user_id) values ($1,$2)`, [space, three])), /dos integrantes/);
+});
+
+test('espacios por persona: varios, con un tope de 10', async () => {
+  const user = await newUser();
+  for (let i = 0; i < 10; i++) await createSpace(user);
+  await assert.rejects(createSpace(user), /máximo de 10/);
+  const host = await newUser();
+  const space = await createSpace(host);
+  await assert.rejects(accept(user, (await invite(host, space)).code), /máximo de 10/);
+  assert.equal(await members(space), 1);
+});
+
+test('dos espacios: cada pareja solo ve lo suyo', async () => {
+  const seen = (user) => call(user, `select id from public.profiles`).then((r) => r.map((x) => x.id).sort());
+  assert.deepEqual(await seen(ANA), [ANA, BETO, CARLA].sort());
+  assert.deepEqual(await seen(BETO), [ANA, BETO].sort(), 'Beto no ve a Carla');
+  assert.deepEqual((await call(BETO, `select id from public.spaces`)).map((r) => r.id), [AB]);
+  assert.equal((await call(BETO, `select * from public.space_members where space_id = $1`, [AC])).length, 0);
+
+  const toBeto = await insertNote(ANA, AB, BETO, { content: 'Solo para Beto' });
+  await insertNote(ANA, AC, CARLA, { content: 'Solo para Carla' });
+  await insertNote(ANA, AC, CARLA, { content: 'Sorpresa AC', scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  await insertNote(CARLA, AC, ANA, { content: 'Sellada de Carla', scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  await call(ANA, `insert into public.memories (space_id, created_by, title) values ($1,$2,'Recuerdo AC')`, [AC, ANA]);
+  await call(ANA, `insert into public.plans (space_id, created_by, description) values ($1,$2,'Plan AC')`, [AC, ANA]);
+  await call(ANA, `insert into public.vouchers (space_id, author_id, recipient_id, title) values ($1,$2,$3,'Vale AC')`, [AC, ANA, CARLA]);
+  await upload(ANA, `memories/${AC}/de-carla.jpg`);
+
+  for (const table of ['notes', 'memories', 'plans', 'vouchers']) {
+    assert.equal((await call(BETO, `select 1 from public.${table} where space_id = $1`, [AC])).length, 0, table);
+  }
+  assert.equal((await call(BETO, `select 1 from storage.objects where name like $1`, [`memories/${AC}/%`])).length, 0);
+
+  const sealed = (space) => call(ANA, `select * from public.sealed_notes($1)`, [space]);
+  assert.equal((await sealed(AB)).length, 0);
+  assert.equal((await sealed(AC)).length, 1);
+  assert.equal((await sealed(null)).length, 1);
+
+  const data = (await call(ANA, `select public.export_my_data($1) as d`, [AB]))[0].d;
+  assert.deepEqual(data.notes_written.map((n) => n.id), [toBeto.id]);
+  assert.equal(data.notes_received.length, 0);
+  assert.equal(data.memories.length + data.plans.length + data.vouchers.length, 0);
+  assert.equal((await call(ANA, `select public.export_my_data() as d`))[0].d.notes_written.length, 3);
+});
+
+test('dos espacios: nada se enlaza ni se mueve de uno a otro', async () => {
+  const inAB = await insertNote(ANA, AB, BETO, { content: 'Origen en AB' });
+  const inAC = await insertNote(ANA, AC, CARLA, { content: 'Origen en AC' });
+  const draft = await insertNote(ANA, AB, BETO, { status: 'draft' });
+  const denied = /row-level security|permission denied|compartir el espacio|compartes este espacio|desde este espacio|persona de tu espacio|autor ni el espacio/;
+  const rejects = (sql, params, label) => assert.rejects(call(ANA, sql, params), denied, label);
+
+  // Notas
+  await assert.rejects(insertNote(ANA, AB, CARLA), denied);
+  await assert.rejects(insertNote(ANA, AC, CARLA, { parent_note_id: inAB.id }), denied);
+  await rejects(`update public.notes set recipient_id = $2 where id = $1`, [draft.id, CARLA], 'destinatario de otro espacio');
+  await rejects(`update public.notes set parent_note_id = $2 where id = $1`, [inAC.id, inAB.id], 'respuesta cruzada');
+  await rejects(`update public.notes set space_id = $2 where id = $1`, [draft.id, AC], 'mover una notica');
+  await assert.rejects(insertNote(BETO, AC, ANA), denied);
+
+  // Recuerdos y planes
+  await rejects(`insert into public.memories (space_id, created_by, note_id, title) values ($1,$2,$3,'x')`, [AC, ANA, inAB.id]);
+  await upload(ANA, `memories/${AB}/de-beto.jpg`);
+  await rejects(`insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'x',$3)`, [AC, ANA, `memories/${AB}/de-beto.jpg`]);
+  const memory = (await call(ANA, `insert into public.memories (space_id, created_by, note_id, title) values ($1,$2,$3,'Bien') returning id`, [AC, ANA, inAC.id]))[0];
+  await rejects(`update public.memories set note_id = $2 where id = $1`, [memory.id, inAB.id]);
+  await rejects(`update public.memories set photo_path = $2 where id = $1`, [memory.id, `memories/${AB}/de-beto.jpg`]);
+  await rejects(`update public.memories set space_id = $2 where id = $1`, [memory.id, AB]);
+  await rejects(`update public.plans set space_id = $1 where space_id = $2`, [AB, AC]);
+
+  // Vales y «Pensé en ti»
+  await rejects(`insert into public.vouchers (space_id, author_id, recipient_id, title) values ($1,$2,$3,'x')`, [AB, ANA, CARLA]);
+  await rejects(`insert into public.nudges (space_id, from_user, to_user) values ($1,$2,$3)`, [AB, ANA, CARLA]);
+
+  // Storage
+  await assert.rejects(upload(ANA, `notes/${AC}/${inAB.id}/x.jpg`), denied);
+  await assert.rejects(upload(ANA, `notes/${AB}/${inAC.id}/x.jpg`), denied);
+  await assert.rejects(upload(CARLA, `memories/${AB}/intrusa.jpg`), denied);
+  await rejects(`insert into public.note_attachments (note_id, storage_path, attachment_type) values ($1,$2,'photo')`, [inAB.id, `notes/${AC}/${inAB.id}/x.jpg`]);
+  await rejects(`insert into public.note_attachments (note_id, storage_path, attachment_type) values ($1,$2,'photo')`, [inAB.id, `notes/${AB}/${inAC.id}/x.jpg`]);
+
+  // Dentro del mismo espacio todo sigue funcionando.
+  await insertNote(BETO, AB, ANA, { parent_note_id: inAB.id });
+});
+
+test('límites de uso: enviar created_at no los salta', async () => {
+  const [one, two] = [await newUser(), await newUser()];
+  const space = await createSpace(one);
+  await accept(two, (await invite(one, space)).code);
+
+  const old = '2000-01-01T00:00:00Z';
+  const note = await insertNote(one, space, two, { created_at: old });
+  assert.ok(Date.now() - note.created_at.getTime() < 60e3, 'la base fija created_at');
+  await assert.rejects(as(one, async (c) => {
+    for (let i = 0; i < 40; i++) {
+      await c.query(`insert into public.notes (space_id, author_id, recipient_id, content, status, created_at) values ($1,$2,$3,'x','sent',$4)`, [space, one, two, old]);
+    }
+  }), /Demasiadas/);
+
+  const nudge = () => call(one, `insert into public.nudges (space_id, from_user, to_user, created_at) values ($1,$2,$3,$4) returning created_at`, [space, one, two, old]);
+  assert.ok(Date.now() - (await nudge())[0].created_at.getTime() < 60e3);
+  await assert.rejects(nudge(), /ratico/);
+  // El límite es por destinatario: a otra pareja sí se le puede avisar.
+  await call(ANA, `insert into public.nudges (space_id, from_user, to_user) values ($1,$2,$3)`, [AB, ANA, BETO]);
+  await call(ANA, `insert into public.nudges (space_id, from_user, to_user) values ($1,$2,$3)`, [AC, ANA, CARLA]);
+});
+
+test('fotos: no se puede apuntar a la foto de la otra persona para borrarla', async () => {
+  const path = `memories/${AB}/de-ana.jpg`;
+  await upload(ANA, path);
+  await call(ANA, `insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'De Ana',$3)`, [AB, ANA, path]);
+  const remove = (user) => as(user, async (c) => (await c.query(`delete from storage.objects where name = $1`, [path])).rowCount);
+
+  await assert.rejects(call(BETO, `insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'Falso',$3)`, [AB, BETO, path]), /row-level security/);
+  const own = (await call(BETO, `insert into public.memories (space_id, created_by, title) values ($1,$2,'De Beto') returning id`, [AB, BETO]))[0];
+  await assert.rejects(call(BETO, `update public.memories set photo_path = $2 where id = $1`, [own.id, path]), /row-level security/);
+  assert.equal(await remove(BETO), 0);
+
+  // Tampoco con una fila falsa creada antes de esta migración.
+  await db.query(`insert into public.memories (space_id, created_by, title, photo_path) values ($1,$2,'Previo',$3)`, [AB, BETO, path]);
+  assert.equal(await remove(BETO), 0);
+  assert.equal(await remove(ANA), 1);
+});
+
+test('cuenta borrada: la cascada termina y el espacio no admite a alguien nuevo', async () => {
+  const [stays, leaves, next] = [await newUser(), await newUser(), await newUser()];
+  const space = await createSpace(stays);
+  await accept(leaves, (await invite(stays, space)).code);
+  const first = await insertNote(leaves, space, stays);
+  await insertNote(stays, space, leaves, { parent_note_id: first.id });
+  await call(leaves, `insert into public.memories (space_id, created_by, note_id, title) values ($1,$2,$3,'x')`, [space, leaves, first.id]);
+
+  await db.query(`delete from auth.users where id = $1`, [leaves]);
+  assert.equal(await members(space), 1);
+  await assert.rejects(invite(stays, space), /ya no admite/);
+  assert.equal((await db.query(`select 1 from public.profiles where id = $1`, [next])).rows.length, 1);
 });

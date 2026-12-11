@@ -1,8 +1,11 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { RepoError, type Repo } from "./repo";
+import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
+import { readActiveSpace } from "../space-cookies";
+import { summarizeSpaces } from "../spaces";
+import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -16,24 +19,41 @@ import type {
 export const PREVIEW_USERS = {
   ivan: { id: "11111111-1111-4111-8111-111111111111", displayName: "Iván" },
   laura: { id: "22222222-2222-4222-8222-222222222222", displayName: "Laura" },
+  /** Cuenta recién registrada, todavía sin espacio. */
+  extrano: { id: "44444444-4444-4444-8444-444444444444", displayName: "Sam" },
 } as const;
 const SPACE_ID = "33333333-3333-4333-8333-333333333333";
 export const PREVIEW_COOKIE = "noticas_preview_user";
+const MAX_SPACES = 10;
+const GRACE_MS = 7 * 86400e3;
 
-type PNote = Omit<NoteSummary, "isRead" | "isFavorite" | "reaction" | "hasAttachments">;
+type PNote = Omit<NoteSummary, "isRead" | "isFavorite" | "reaction" | "hasAttachments"> & { spaceId: string };
+type PSpace = {
+  id: string; members: string[]; paired: boolean;
+  pauses: Set<string>; hidden: Set<string>;
+  deletion: { requestedBy: string; purgeAfter: string | null } | null;
+};
+const emptySpace = (id: string, members: string[], paired: boolean): PSpace =>
+  ({ id, members, paired, pauses: new Set(), hidden: new Set(), deletion: null });
+type PInvitation = { code: string; spaceId: string; createdBy: string; expiresAt: number; used: boolean; revoked: boolean };
+type InSpace = { spaceId: string };
 type Store = {
   version: number;
+  spaces: PSpace[];
+  /** userId → fecha en que se borra la cuenta. */
+  accountDeletions: Map<string, string>;
+  invitations: PInvitation[];
   notes: PNote[];
   reads: Set<string>;
   favs: Set<string>;
   reactions: Map<string, ReactionKind>;
   attachments: { id: string; noteId: string; type: "photo" | "drawing"; url: string }[];
-  nudges: { from: string; to: string; at: string }[];
-  memories: (Memory & { spaceId: string })[];
-  plans: Plan[];
+  nudges: (InSpace & { from: string; to: string; at: string })[];
+  memories: (Memory & InSpace)[];
+  plans: (Plan & InSpace)[];
   prefs: Record<string, Preferences>;
   profiles: Record<string, { displayName: string; handwriting: boolean; signaturePath: string | null }>;
-  vouchers: Voucher[];
+  vouchers: (Voucher & InSpace)[];
 };
 
 // Firma de ejemplo (un garabato cualquiera) para ver cómo se ve una firma.
@@ -42,6 +62,7 @@ const DEMO_SIGNATURE = "M18 68 Q 26 22 38 66 Q 44 80 52 52 L 58 70 Q 66 40 78 66
 const g = globalThis as unknown as { __noticasPreview?: Store };
 const I = PREVIEW_USERS.ivan.id;
 const L = PREVIEW_USERS.laura.id;
+const S = PREVIEW_USERS.extrano.id;
 
 function ago(hours: number) {
   return new Date(Date.now() - hours * 3600e3).toISOString();
@@ -50,7 +71,7 @@ function ago(hours: number) {
 function note(p: Partial<PNote> & Pick<PNote, "authorId" | "recipientId" | "content">): PNote {
   const created = p.createdAt ?? ago(1);
   return {
-    id: crypto.randomUUID(), paperColor: "mantequilla", paperStyle: "postit", kind: "notica",
+    id: crypto.randomUUID(), spaceId: SPACE_ID, paperColor: "mantequilla", paperStyle: "postit", kind: "notica",
     ink: "grafito", stamp: "ninguna", signed: true, signaturePath: null,
     envelopeTitle: null, musicUrl: null, status: "sent", scheduledAt: null, deliveredAt: created,
     updatedAt: created, archived: false, parentNoteId: null, ...p, createdAt: created,
@@ -58,16 +79,20 @@ function note(p: Partial<PNote> & Pick<PNote, "authorId" | "recipientId" | "cont
 }
 
 export function seedStore(kind: "demo" | "empty" = "demo"): Store {
+  const defaults = { newNotes: true, reactions: true, surprises: true };
   const s: Store = {
-    version: Date.now(), notes: [], reads: new Set(), favs: new Set(), reactions: new Map(),
+    version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
+    notes: [], reads: new Set(), favs: new Set(), reactions: new Map(),
     attachments: [], nudges: [], memories: [], plans: [], vouchers: [],
     prefs: {
-      [I]: { newNotes: true, reactions: true, surprises: true, thinkingOfYou: false },
-      [L]: { newNotes: true, reactions: true, surprises: true, thinkingOfYou: true },
+      [I]: { ...defaults, thinkingOfYou: false },
+      [L]: { ...defaults, thinkingOfYou: true },
+      [S]: { ...defaults, thinkingOfYou: false },
     },
     profiles: {
       [I]: { displayName: "Iván", handwriting: true, signaturePath: kind === "demo" ? DEMO_SIGNATURE : null },
       [L]: { displayName: "Laura", handwriting: true, signaturePath: null },
+      [S]: { displayName: "Sam", handwriting: true, signaturePath: null },
     },
   };
   if (kind === "empty") return s;
@@ -92,20 +117,20 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   s.reads.add(`${b.id}:${I}`);
   s.reactions.set(a.id, "sonrisa");
   s.favs.add(`${a.id}:${L}`);
-  s.nudges.push({ from: I, to: L, at: ago(0.6) });
+  s.nudges.push({ spaceId: SPACE_ID, from: I, to: L, at: ago(0.6) });
   s.memories.push({
     id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: L, noteId: a.id, title: "El café de la 45",
     description: "Pedimos lo mismo sin ponernos de acuerdo.", anecdote: null, memoryDate: new Date(Date.now() - 4 * 86400e3).toISOString().slice(0, 10),
     songUrl: null, photoUrl: null, createdAt: ago(40),
   });
   s.vouchers.push(
-    { id: crypto.randomUUID(), authorId: I, recipientId: L, title: "Un café, yo invito", detail: "En el sitio que tú escojas.", paperColor: "mantequilla", stamp: "cafe", used: false, usedAt: null, createdAt: ago(28) },
-    { id: crypto.randomUUID(), authorId: L, recipientId: I, title: "Una caminata sin afán", detail: null, paperColor: "salvia", stamp: "hoja", used: true, usedAt: ago(12), createdAt: ago(80) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: I, recipientId: L, title: "Un café, yo invito", detail: "En el sitio que tú escojas.", paperColor: "mantequilla", stamp: "cafe", used: false, usedAt: null, createdAt: ago(28) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: L, recipientId: I, title: "Una caminata sin afán", detail: null, paperColor: "salvia", stamp: "hoja", used: true, usedAt: ago(12), createdAt: ago(80) },
   );
   s.plans.push(
-    { id: crypto.randomUUID(), createdBy: L, description: "Ver una película en casa", done: false, createdAt: ago(70) },
-    { id: crypto.randomUUID(), createdBy: I, description: "Conocer el restaurante de arepas que nos recomendaron", done: false, createdAt: ago(60) },
-    { id: crypto.randomUUID(), createdBy: L, description: "Salir a caminar por el parque un domingo", done: true, createdAt: ago(90) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: L, description: "Ver una película en casa", done: false, createdAt: ago(70) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: I, description: "Conocer el restaurante de arepas que nos recomendaron", done: false, createdAt: ago(60) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: L, description: "Salir a caminar por el parque un domingo", done: true, createdAt: ago(90) },
   );
   return s;
 }
@@ -119,6 +144,7 @@ export function resetPreview(kind: "demo" | "empty") {
 }
 
 const deny = () => { throw new RepoError("forbidden", "Esa notica no es tuya o ya no existe."); };
+const INVALID_INVITE = "Esa invitación ya no sirve. Pide una nueva.";
 
 export class PreviewRepo implements Repo {
   readonly mode = "preview" as const;
@@ -133,22 +159,53 @@ export class PreviewRepo implements Repo {
   private touch() { store().version = Date.now(); }
 
   private get meId(): string | null {
-    if (this.userKey === "ivan") return I;
-    if (this.userKey === "laura") return L;
-    return null;
+    const user = this.userKey && Object.hasOwn(PREVIEW_USERS, this.userKey) ? PREVIEW_USERS[this.userKey as keyof typeof PREVIEW_USERS] : null;
+    return user?.id ?? null;
   }
 
-  async isAuthenticated() { return this.userKey !== null; }
+  async isAuthenticated() { return this.meId !== null; }
+
+  private spacesOf(id: string) {
+    return store().spaces.filter((s) => s.members.includes(id));
+  }
+
+  private summaries(id: string) {
+    const mine = this.spacesOf(id);
+    return summarizeSpaces(id, {
+      members: mine.flatMap((s) => s.members.map((userId) => ({ spaceId: s.id, userId }))),
+      paired: new Set(mine.filter((s) => s.paired).map((s) => s.id)),
+      names: new Map(Object.entries(store().profiles).map(([userId, p]) => [userId, p.displayName])),
+      pauses: mine.flatMap((s) => [...s.pauses].map((userId) => ({ spaceId: s.id, userId }))),
+      hidden: new Set(mine.filter((s) => s.hidden.has(id)).map((s) => s.id)),
+      deletions: new Map(mine.filter((s) => s.deletion).map((s) => [s.id, s.deletion!])),
+      accountDeletions: store().accountDeletions,
+    });
+  }
+
+  async getAccount() {
+    const id = this.meId;
+    if (!id) return null;
+    return { id, deletesAt: store().accountDeletions.get(id) ?? null, hidden: this.summaries(id).filter((s) => s.hidden) };
+  }
 
   async getViewer(): Promise<Viewer | null> {
     const id = this.meId;
     if (!id) return null;
+    const all = this.summaries(id);
+    const spaces = all.filter((s) => !s.hidden);
+    if (!spaces.length) return null;
     const p = store().profiles;
-    const partnerId = id === I ? L : I;
+    const preferred = await readActiveSpace();
+    const active = spaces.find((s) => s.id === preferred) ?? spaces[0];
     return {
-      spaceId: SPACE_ID,
+      spaceId: active.id,
+      partner: active.partner,
+      canInvite: active.canInvite,
+      space: active,
+      spaces,
+      hidden: all.filter((s) => s.hidden),
+      accountDeletesAt: store().accountDeletions.get(id) ?? null,
       me: { id, displayName: p[id].displayName, handwriting: p[id].handwriting, timezone: "America/Bogota", signaturePath: p[id].signaturePath },
-      partner: { id: partnerId, displayName: p[partnerId].displayName },
     };
   }
 
@@ -158,9 +215,180 @@ export class PreviewRepo implements Repo {
     return id;
   }
 
+  /** Persona y espacio activo: todo se acota a este contexto. */
+  private async ctx(expected?: string) {
+    const v = await this.getViewer();
+    if (!v) throw new RepoError("unauthenticated", "Tu sesión expiró. Vuelve a entrar.");
+    if (expected && expected !== v.spaceId) throw new RepoError("stale space", STALE_SPACE);
+    return { me: v.me.id, spaceId: v.spaceId, partner: v.partner?.id ?? null, viewer: v };
+  }
+
+  /** Igual que ctx, pero para escribir: en pausa no se puede. */
+  private async write(expected?: string) {
+    const context = await this.ctx(expected);
+    if (context.viewer.space.paused) throw new RepoError("paused", PAUSED_SPACE);
+    return context;
+  }
+
+  // ------------------------------------------- Pausa, ocultar y borrar
+
+  private mySpace(spaceId: string) {
+    const space = this.spacesOf(this.me()).find((s) => s.id === spaceId);
+    if (!space) throw new RepoError("denied", "No haces parte de ese espacio.");
+    return space;
+  }
+
+  private isPaused(space: PSpace) {
+    return space.pauses.size > 0 || space.members.some((m) => store().accountDeletions.has(m));
+  }
+
+  /** Lo programado que no ha llegado vuelve a borradores, como en la base. */
+  private holdScheduled(spaceId: string) {
+    for (const n of store().notes) {
+      if (n.spaceId === spaceId && n.status === "sent" && n.deliveredAt && new Date(n.deliveredAt) > new Date()) {
+        Object.assign(n, { status: "draft", deliveredAt: null, signaturePath: null });
+      }
+    }
+  }
+
+  async pauseSpace(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    this.holdScheduled(spaceId);
+    space.pauses.add(this.me());
+    this.touch();
+  }
+
+  async resumeSpace(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    space.pauses.delete(this.me());
+    if (!this.isPaused(space)) space.hidden.clear();
+    this.touch();
+  }
+
+  async hideSpace(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    if (!this.isPaused(space)) throw new RepoError("not paused", "Solo se puede ocultar un espacio en pausa.");
+    space.hidden.add(this.me());
+    this.touch();
+  }
+
+  async unhideSpace(spaceId: string) {
+    this.mySpace(spaceId).hidden.delete(this.me());
+    this.touch();
+  }
+
+  async requestSpaceDeletion(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    store().invitations.filter((i) => i.spaceId === spaceId).forEach((i) => { i.revoked = true; });
+    const alone = space.members.length === 1;
+    if (!space.deletion || (alone && !space.deletion.purgeAfter)) {
+      space.deletion = { requestedBy: this.me(), purgeAfter: alone ? new Date(Date.now() + GRACE_MS).toISOString() : null };
+    }
+    this.touch();
+  }
+
+  async approveSpaceDeletion(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    if (!space.deletion || space.deletion.purgeAfter || space.deletion.requestedBy === this.me()) {
+      throw new RepoError("denied", "No hay un pedido de la otra persona por aprobar.");
+    }
+    space.deletion.purgeAfter = new Date(Date.now() + GRACE_MS).toISOString();
+    this.touch();
+  }
+
+  async cancelSpaceDeletion(spaceId: string) {
+    const space = this.mySpace(spaceId);
+    if (!space.deletion) throw new RepoError("none", "No hay ningún borrado pendiente.");
+    space.deletion = null;
+    this.touch();
+  }
+
+  async scheduleAccountDeletion() {
+    const me = this.me();
+    this.spacesOf(me).forEach((s) => this.holdScheduled(s.id));
+    const pending = store().accountDeletions;
+    if (!pending.has(me)) pending.set(me, new Date(Date.now() + GRACE_MS).toISOString());
+    this.touch();
+  }
+
+  async cancelAccountDeletion() {
+    const me = this.me();
+    store().accountDeletions.delete(me);
+    this.spacesOf(me).filter((s) => !this.isPaused(s)).forEach((s) => s.hidden.clear());
+    this.touch();
+  }
+
+  private assertCanJoin() {
+    if (store().accountDeletions.has(this.me())) {
+      throw new RepoError("deleting", "Tu cuenta está por borrarse. Cancélalo antes de crear o unirte a un espacio.");
+    }
+  }
+
+  // ------------------------------------------------- Espacios e invitaciones
+
+  async createSpace() {
+    const me = this.me();
+    this.assertCanJoin();
+    if (this.spacesOf(me).length >= MAX_SPACES) throw new RepoError("cap", "Llegaste al máximo de 10 espacios.");
+    const id = crypto.randomUUID();
+    store().spaces.push(emptySpace(id, [me], false));
+    this.touch();
+    return { spaceId: id };
+  }
+
+  async createInvitation(spaceId: string): Promise<Invitation> {
+    const me = this.me();
+    const space = this.spacesOf(me).find((s) => s.id === spaceId);
+    if (!space) throw new RepoError("denied", "No haces parte de ese espacio.");
+    if (space.paired || space.members.length >= 2) throw new RepoError("full", "Este espacio ya no admite invitaciones. Puedes crear otro espacio.");
+    if (this.isPaused(space)) throw new RepoError("paused", "Este espacio está en pausa y no admite invitaciones.");
+    if (space.deletion) throw new RepoError("deleting", "Este espacio tiene un borrado pendiente y no admite invitaciones.");
+    const s = store();
+    s.invitations.filter((i) => i.spaceId === spaceId).forEach((i) => { i.revoked = true; });
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(INVITE_CODE_LENGTH)), (b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length]).join("");
+    const expiresAt = Date.now() + 7 * 86400e3;
+    s.invitations.push({ code, spaceId, createdBy: me, expiresAt, used: false, revoked: false });
+    return { code, expiresAt: new Date(expiresAt).toISOString() };
+  }
+
+  private findInvitation(raw: string) {
+    const code = normalizeInviteCode(raw);
+    const invitation = store().invitations.find((i) => i.code === code);
+    const space = invitation && store().spaces.find((s) => s.id === invitation.spaceId);
+    return invitation && space ? { invitation, space } : null;
+  }
+
+  async previewInvitation(code: string): Promise<InvitationPreview> {
+    const me = this.me();
+    const found = this.findInvitation(code);
+    if (!found) return { status: "invalid" };
+    const { invitation, space } = found;
+    if (space.members.includes(me)) return { status: "member", spaceId: space.id };
+    if (invitation.used || invitation.revoked || invitation.expiresAt <= Date.now() || space.paired || this.isPaused(space) || space.deletion) return { status: "invalid" };
+    return { status: "ok", inviterName: store().profiles[invitation.createdBy].displayName };
+  }
+
+  async acceptInvitation(code: string) {
+    const me = this.me();
+    const preview = await this.previewInvitation(code);
+    if (preview.status === "member") throw new RepoError("member", "Ya haces parte de este espacio.");
+    const found = this.findInvitation(code);
+    if (preview.status !== "ok" || !found) throw new RepoError("invalid", INVALID_INVITE);
+    if (this.spacesOf(me).length >= MAX_SPACES) throw new RepoError("cap", "Llegaste al máximo de 10 espacios.");
+    this.assertCanJoin();
+    found.space.members.push(me);
+    found.space.paired = true;
+    found.invitation.used = true;
+    this.touch();
+    return { spaceId: found.space.id };
+  }
+
+  // ------------------------------------------------------------------ Notas
+
   /** Mismas reglas que notes_select en la RLS. */
   private canSee(n: PNote, me: string) {
-    return n.authorId === me || (n.recipientId === me && n.status === "sent" && !!n.deliveredAt && new Date(n.deliveredAt) <= new Date());
+    return this.spacesOf(me).some((s) => s.id === n.spaceId)
+      && (n.authorId === me || (n.recipientId === me && n.status === "sent" && !!n.deliveredAt && new Date(n.deliveredAt) <= new Date()));
   }
 
   private decorate(n: PNote, me: string): NoteSummary {
@@ -175,41 +403,41 @@ export class PreviewRepo implements Repo {
   }
 
   async listReceived({ limit = 60 } = {}) {
-    const me = this.me();
-    return store().notes.filter((n) => n.recipientId === me && this.canSee(n, me))
+    const { me, spaceId } = await this.ctx();
+    return store().notes.filter((n) => n.spaceId === spaceId && n.recipientId === me && this.canSee(n, me))
       .sort((a, b) => b.deliveredAt!.localeCompare(a.deliveredAt!)).slice(0, limit).map((n) => this.decorate(n, me));
   }
 
   async listSent({ archived = false, limit = 60 } = {}) {
-    const me = this.me();
-    return store().notes.filter((n) => n.authorId === me && n.status === "sent" && n.archived === archived)
+    const { me, spaceId } = await this.ctx();
+    return store().notes.filter((n) => n.spaceId === spaceId && n.authorId === me && n.status === "sent" && n.archived === archived)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit).map((n) => this.decorate(n, me));
   }
 
   async listDrafts() {
-    const me = this.me();
-    return store().notes.filter((n) => n.authorId === me && n.status === "draft")
+    const { me, spaceId } = await this.ctx();
+    return store().notes.filter((n) => n.spaceId === spaceId && n.authorId === me && n.status === "draft")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((n) => this.decorate(n, me));
   }
 
   async listSealed(): Promise<SealedNote[]> {
-    const me = this.me();
+    const { me, spaceId } = await this.ctx();
     return store().notes
-      .filter((n) => n.recipientId === me && n.status === "sent" && n.deliveredAt && new Date(n.deliveredAt) > new Date())
+      .filter((n) => n.spaceId === spaceId && n.recipientId === me && n.status === "sent" && n.deliveredAt && new Date(n.deliveredAt) > new Date())
       .sort((a, b) => a.deliveredAt!.localeCompare(b.deliveredAt!))
       .map((n) => ({ id: n.id, authorId: n.authorId, kind: n.kind, paperColor: n.paperColor, deliveredAt: n.deliveredAt! }));
   }
 
   async listFavorites() {
-    const me = this.me();
-    return store().notes.filter((n) => store().favs.has(`${n.id}:${me}`) && this.canSee(n, me)).map((n) => this.decorate(n, me));
+    const { me, spaceId } = await this.ctx();
+    return store().notes.filter((n) => n.spaceId === spaceId && store().favs.has(`${n.id}:${me}`) && this.canSee(n, me)).map((n) => this.decorate(n, me));
   }
 
   async getNote(id: string): Promise<NoteDetail | null> {
-    const me = this.me();
-    const n = store().notes.find((x) => x.id === id);
+    const { me, spaceId } = await this.ctx();
+    const n = store().notes.find((x) => x.id === id && x.spaceId === spaceId);
     if (!n || !this.canSee(n, me)) return null;
-    const parent = n.parentNoteId ? store().notes.find((x) => x.id === n.parentNoteId) : null;
+    const parent = n.parentNoteId ? store().notes.find((x) => x.id === n.parentNoteId && x.spaceId === spaceId) : null;
     return {
       ...this.decorate(n, me),
       attachments: store().attachments.filter((a) => a.noteId === id).map((a) => ({ id: a.id, type: a.type, url: a.url })),
@@ -217,15 +445,27 @@ export class PreviewRepo implements Repo {
     };
   }
 
+  async locateNote(id: string) {
+    const { me, spaceId, viewer } = await this.ctx();
+    const n = store().notes.find((x) => x.id === id);
+    if (!n || n.spaceId === spaceId || !this.canSee(n, me)) return null;
+    const space = viewer.spaces.find((s) => s.id === n.spaceId);
+    return space ? { spaceId: space.id, partnerName: space.partner?.displayName ?? null } : null;
+  }
+
   async saveNote(input: NoteInput, files: UploadFile[]) {
-    const me = this.me();
-    const partner = me === I ? L : I;
+    const { me, spaceId, partner } = await this.write(input.spaceId);
+    if (!partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
     const s = store();
     const now = new Date();
     const deliver = input.send ? (input.scheduledAt && new Date(input.scheduledAt) > now ? input.scheduledAt : now.toISOString()) : null;
+    if (input.parentNoteId) {
+      const parent = s.notes.find((x) => x.id === input.parentNoteId);
+      if (!parent || parent.spaceId !== spaceId || !this.canSee(parent, me)) deny();
+    }
     let n: PNote | undefined;
     if (input.id) {
-      n = s.notes.find((x) => x.id === input.id);
+      n = s.notes.find((x) => x.id === input.id && x.spaceId === spaceId);
       if (!n || n.authorId !== me) deny();
       const target = n!;
       const alreadyDelivered = target.status === "sent" && target.deliveredAt && new Date(target.deliveredAt) <= now;
@@ -245,7 +485,7 @@ export class PreviewRepo implements Repo {
       if (s.notes.filter((x) => x.authorId === me && Date.now() - new Date(x.createdAt).getTime() < 60e3).length >= 30)
         throw new RepoError("rate", "Demasiadas noticas seguidas. Respira y vuelve a intentarlo.");
       n = note({
-        authorId: me, recipientId: partner, content: input.content, paperColor: input.paperColor,
+        spaceId, authorId: me, recipientId: partner, content: input.content, paperColor: input.paperColor,
         paperStyle: input.paperStyle, kind: input.kind, envelopeTitle: input.kind === "abre_cuando" ? input.envelopeTitle : null,
         ink: input.ink, stamp: input.stamp, signed: input.signed,
         signaturePath: input.send && input.signed ? s.profiles[me].signaturePath : null,
@@ -262,74 +502,86 @@ export class PreviewRepo implements Repo {
     return { id: n!.id, deliveredAt: n!.deliveredAt };
   }
 
+  private async ownNote(id: string) {
+    const { me, spaceId } = await this.write();
+    const n = store().notes.find((x) => x.id === id && x.spaceId === spaceId && x.authorId === me);
+    if (!n) deny();
+    return n!;
+  }
+
   async deleteNote(id: string) {
-    const me = this.me();
+    const n = await this.ownNote(id);
     const s = store();
-    const i = s.notes.findIndex((x) => x.id === id && x.authorId === me);
-    if (i < 0) deny();
-    s.notes.splice(i, 1);
+    s.notes.splice(s.notes.indexOf(n), 1);
     s.attachments = s.attachments.filter((a) => a.noteId !== id);
     this.touch();
   }
 
   async setArchived(id: string, archived: boolean) {
-    const me = this.me();
-    const n = store().notes.find((x) => x.id === id && x.authorId === me);
-    if (!n) deny();
-    n!.archived = archived;
+    (await this.ownNote(id)).archived = archived;
     this.touch();
   }
 
-  private requireReceived(id: string) {
-    const me = this.me();
-    const n = store().notes.find((x) => x.id === id);
-    if (!n || n.recipientId !== me || !this.canSee(n, me)) deny();
+  private async visibleNote(id: string) {
+    const { me, spaceId } = await this.ctx();
+    const n = store().notes.find((x) => x.id === id && x.spaceId === spaceId);
+    if (!n || !this.canSee(n, me)) deny();
+    return { me, note: n! };
+  }
+
+  private async requireReceived(id: string) {
+    const { me, note: n } = await this.visibleNote(id);
+    if (n.recipientId !== me) deny();
     return me;
   }
 
   async markRead(id: string) {
-    const me = this.requireReceived(id);
+    const me = await this.requireReceived(id);
     store().reads.add(`${id}:${me}`);
   }
 
   async setReaction(id: string, reaction: ReactionKind | null) {
-    this.requireReceived(id);
+    await this.write();
+    await this.requireReceived(id);
     if (reaction) store().reactions.set(id, reaction); else store().reactions.delete(id);
     this.touch();
   }
 
   async setFavorite(id: string, favorite: boolean) {
-    const me = this.me();
-    const n = store().notes.find((x) => x.id === id);
-    if (!n || !this.canSee(n, me)) deny();
+    const { me } = await this.visibleNote(id);
     if (favorite) store().favs.add(`${id}:${me}`); else store().favs.delete(`${id}:${me}`);
   }
 
   async latestNudge(): Promise<Nudge | null> {
-    const me = this.me();
-    const n = store().nudges.filter((x) => x.to === me && Date.now() - new Date(x.at).getTime() < 12 * 3600e3).at(-1);
+    const { me, spaceId } = await this.ctx();
+    const n = store().nudges.filter((x) => x.spaceId === spaceId && x.to === me && Date.now() - new Date(x.at).getTime() < 12 * 3600e3).at(-1);
     return n ? { fromId: n.from, at: n.at } : null;
   }
 
-  async sendNudge() {
-    const me = this.me();
+  async sendNudge(expected: string) {
+    const { me, spaceId, partner } = await this.write(expected);
+    if (!partner) return;
     const s = store();
-    if (s.nudges.some((x) => x.from === me && Date.now() - new Date(x.at).getTime() < 10 * 60e3))
+    if (s.nudges.some((x) => x.from === me && x.to === partner && Date.now() - new Date(x.at).getTime() < 10 * 60e3))
       throw new RepoError("rate", "Ya le dejaste saber que pensaste en él/ella hace un ratico");
-    s.nudges.push({ from: me, to: me === I ? L : I, at: new Date().toISOString() });
+    s.nudges.push({ spaceId, from: me, to: partner, at: new Date().toISOString() });
     this.touch();
   }
 
+  // ------------------------------------------------------ Recuerdos y planes
+
   async listMemories() {
-    this.me();
-    return [...store().memories].sort((a, b) => (b.memoryDate ?? b.createdAt).localeCompare(a.memoryDate ?? a.createdAt));
+    const { spaceId } = await this.ctx();
+    return store().memories.filter((m) => m.spaceId === spaceId)
+      .sort((a, b) => (b.memoryDate ?? b.createdAt).localeCompare(a.memoryDate ?? a.createdAt));
   }
 
   async createMemory(input: MemoryInput) {
-    const me = this.me();
+    const { me, spaceId } = await this.write(input.spaceId);
+    if (input.noteId && !store().notes.some((n) => n.id === input.noteId && n.spaceId === spaceId && this.canSee(n, me))) deny();
     const id = crypto.randomUUID();
     store().memories.push({
-      id, spaceId: SPACE_ID, createdBy: me, noteId: input.noteId, title: input.title, description: input.description,
+      id, spaceId, createdBy: me, noteId: input.noteId, title: input.title, description: input.description,
       anecdote: input.anecdote, memoryDate: input.memoryDate, songUrl: input.songUrl,
       photoUrl: input.photo ? `data:${input.photo.mime};base64,${Buffer.from(input.photo.bytes).toString("base64")}` : null,
       createdAt: new Date().toISOString(),
@@ -339,34 +591,40 @@ export class PreviewRepo implements Repo {
   }
 
   async deleteMemory(id: string) {
-    const me = this.me();
+    const { me, spaceId } = await this.write();
     const s = store();
-    const i = s.memories.findIndex((m) => m.id === id && m.createdBy === me);
-    if (i < 0) deny();
+    const i = s.memories.findIndex((m) => m.id === id && m.spaceId === spaceId && m.createdBy === me);
+    if (i < 0) throw new RepoError("not found", "Ese recuerdo no es tuyo o ya no existe.");
     s.memories.splice(i, 1);
     this.touch();
   }
 
-  async listPlans() { this.me(); return [...store().plans].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
-  async addPlan(description: string) {
-    const me = this.me();
-    store().plans.push({ id: crypto.randomUUID(), createdBy: me, description, done: false, createdAt: new Date().toISOString() });
+  async listPlans() {
+    const { spaceId } = await this.ctx();
+    return store().plans.filter((p) => p.spaceId === spaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+  async addPlan(expected: string, description: string) {
+    const { me, spaceId } = await this.write(expected);
+    store().plans.push({ id: crypto.randomUUID(), spaceId, createdBy: me, description, done: false, createdAt: new Date().toISOString() });
     this.touch();
   }
   async setPlanDone(id: string, done: boolean) {
-    this.me();
-    const p = store().plans.find((x) => x.id === id);
-    if (p) p.done = done;
+    const { spaceId } = await this.write();
+    const p = store().plans.find((x) => x.id === id && x.spaceId === spaceId);
+    if (!p) throw new RepoError("not found", "Ese plan ya no existe.");
+    p.done = done;
     this.touch();
   }
   async deletePlan(id: string) {
-    const me = this.me();
+    const { me, spaceId } = await this.write();
     const s = store();
-    const i = s.plans.findIndex((p) => p.id === id && p.createdBy === me);
-    if (i < 0) deny();
+    const i = s.plans.findIndex((p) => p.id === id && p.spaceId === spaceId && p.createdBy === me);
+    if (i < 0) throw new RepoError("not found", "Ese plan no es tuyo o ya no existe.");
     s.plans.splice(i, 1);
     this.touch();
   }
+
+  // ----------------------------------------------------------------- Perfil
 
   async getPreferences() { return { ...store().prefs[this.me()] }; }
   async updatePreferences(p: Preferences) { store().prefs[this.me()] = { ...p }; }
@@ -382,28 +640,30 @@ export class PreviewRepo implements Repo {
     this.touch();
   }
 
-  // Vales: mismas reglas que la RLS.
+  // ------------------------------------------- Vales: mismas reglas que la RLS
+
   async listVouchers() {
-    const me = this.me();
-    return store().vouchers.filter((v) => v.authorId === me || v.recipientId === me)
+    const { me, spaceId } = await this.ctx();
+    return store().vouchers.filter((v) => v.spaceId === spaceId && (v.authorId === me || v.recipientId === me))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((v) => ({ ...v }));
   }
 
-  async giveVoucher(input: VoucherInput) {
-    const me = this.me();
+  async giveVoucher(expected: string, input: VoucherInput) {
+    const { me, spaceId, partner } = await this.write(expected);
+    if (!partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
     const s = store();
     if (s.vouchers.filter((v) => v.authorId === me && Date.now() - new Date(v.createdAt).getTime() < 3600e3).length >= 20)
       throw new RepoError("rate", "Demasiados vales seguidos. Intenta en un rato.");
     s.vouchers.push({
-      id: crypto.randomUUID(), authorId: me, recipientId: me === I ? L : I, title: input.title, detail: input.detail,
+      id: crypto.randomUUID(), spaceId, authorId: me, recipientId: partner, title: input.title, detail: input.detail,
       paperColor: input.paperColor, stamp: input.stamp, used: false, usedAt: null, createdAt: new Date().toISOString(),
     });
     this.touch();
   }
 
   async useVoucher(id: string) {
-    const me = this.me();
-    const v = store().vouchers.find((x) => x.id === id);
+    const { me, spaceId } = await this.write();
+    const v = store().vouchers.find((x) => x.id === id && x.spaceId === spaceId);
     if (!v || v.recipientId !== me) throw new RepoError("denied", "Ese vale no es tuyo para usar.");
     if (v.used) throw new RepoError("used", "Este vale ya se usó");
     v.used = true; v.usedAt = new Date().toISOString();
@@ -411,24 +671,29 @@ export class PreviewRepo implements Repo {
   }
 
   async withdrawVoucher(id: string) {
-    const me = this.me();
+    const { me, spaceId } = await this.write();
     const s = store();
-    const i = s.vouchers.findIndex((x) => x.id === id && x.authorId === me && !x.used);
+    const i = s.vouchers.findIndex((x) => x.id === id && x.spaceId === spaceId && x.authorId === me && !x.used);
     if (i < 0) throw new RepoError("denied", "Ese vale ya se usó o no es tuyo.");
     s.vouchers.splice(i, 1);
     this.touch();
   }
 
   async exportData() {
-    const me = this.me();
+    const { me, spaceId } = await this.ctx();
     const s = store();
+    const here = s.notes.filter((n) => n.spaceId === spaceId);
+    const ids = new Set(here.map((n) => n.id));
     return {
       exported_at: new Date().toISOString(),
+      space_id: spaceId,
       profile: { id: me, ...s.profiles[me] },
-      notes_written: s.notes.filter((n) => n.authorId === me),
-      notes_received: s.notes.filter((n) => n.recipientId === me && this.canSee(n, me)),
-      favorites: [...s.favs].filter((k) => k.endsWith(me)).map((k) => k.split(":")[0]),
-      vouchers: s.vouchers.filter((v) => v.authorId === me || v.recipientId === me),
+      notes_written: here.filter((n) => n.authorId === me),
+      notes_received: here.filter((n) => n.recipientId === me && this.canSee(n, me)),
+      favorites: [...s.favs].filter((k) => k.endsWith(me)).map((k) => k.split(":")[0]).filter((id) => ids.has(id)),
+      memories: s.memories.filter((m) => m.spaceId === spaceId && m.createdBy === me),
+      plans: s.plans.filter((p) => p.spaceId === spaceId && p.createdBy === me),
+      vouchers: s.vouchers.filter((v) => v.spaceId === spaceId && (v.authorId === me || v.recipientId === me)),
       notification_preferences: s.prefs[me],
     };
   }

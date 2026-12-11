@@ -19,3 +19,9 @@ export function isPreviewMode(): boolean {
 export function isSupabaseConfigured(): boolean {
   return Boolean(supabaseConfig.url && supabaseConfig.anonKey);
 }
+
+/** El código por correo está oculto salvo que se pida con NEXT_PUBLIC_EMAIL_LOGIN=1. */
+export const emailLoginEnabled = process.env.NEXT_PUBLIC_EMAIL_LOGIN === "1";
+
+/** Cookies de la sesión de Supabase: solo por HTTPS en producción. */
+export const authCookieOptions = { secure: process.env.NODE_ENV === "production" };

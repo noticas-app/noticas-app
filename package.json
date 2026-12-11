@@ -10,9 +10,10 @@
     "dev:preview": "NOTICAS_PREVIEW=1 next dev",
     "build:preview": "NOTICAS_PREVIEW=1 next build",
     "typecheck": "tsc --noEmit",
-    "test:db": "node --test --test-reporter=spec supabase/tests/rls.test.mjs",
+    "test:db": "node --test --test-reporter=spec supabase/tests/rls.test.mjs supabase/tests/limits.test.mjs supabase/tests/upgrade.test.mjs supabase/tests/pause.test.mjs",
+    "test:unit": "node --test --test-reporter=spec tests/unit/app.test.mjs",
     "test:e2e": "playwright test",
-    "test": "npm run test:db && npm run test:e2e"
+    "test": "npm run test:unit && npm run test:db && npm run test:e2e"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",

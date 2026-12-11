@@ -1,5 +1,5 @@
 import type {
-  Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Account, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -7,12 +7,34 @@ import type {
  * Contrato de acceso a datos. La implementación real usa Supabase con la
  * sesión del usuario (toda autorización la aplica la RLS). La de vista
  * previa existe solo para desarrollo y pruebas visuales.
+ *
+ * La RLS permite ver todos los espacios de una persona, así que cada
+ * implementación acota lecturas y escrituras al espacio activo.
  */
 export interface Repo {
   readonly mode: "supabase" | "preview";
   getViewer(): Promise<Viewer | null>;
-  /** Usuario autenticado pero sin espacio (p. ej. alguien no invitado). */
+  /** Usuario autenticado, tenga o no un espacio. */
   isAuthenticated(): Promise<boolean>;
+  getAccount(): Promise<Account | null>;
+
+  createSpace(): Promise<{ spaceId: string }>;
+  createInvitation(spaceId: string): Promise<Invitation>;
+  previewInvitation(code: string): Promise<InvitationPreview>;
+  acceptInvitation(code: string): Promise<{ spaceId: string }>;
+  /** Pausa propia: solo quien la puso la quita. */
+  pauseSpace(spaceId: string): Promise<void>;
+  resumeSpace(spaceId: string): Promise<void>;
+  hideSpace(spaceId: string): Promise<void>;
+  unhideSpace(spaceId: string): Promise<void>;
+  /** Con dos personas deja un pedido; con una fija la fecha. */
+  requestSpaceDeletion(spaceId: string): Promise<void>;
+  approveSpaceDeletion(spaceId: string): Promise<void>;
+  cancelSpaceDeletion(spaceId: string): Promise<void>;
+  scheduleAccountDeletion(): Promise<void>;
+  cancelAccountDeletion(): Promise<void>;
+  /** Una notica visible que pertenece a otro de tus espacios, no al activo. */
+  locateNote(id: string): Promise<{ spaceId: string; partnerName: string | null } | null>;
 
   listReceived(opts?: { limit?: number }): Promise<NoteSummary[]>;
   listSent(opts?: { archived?: boolean; limit?: number }): Promise<NoteSummary[]>;
@@ -29,14 +51,14 @@ export interface Repo {
   setFavorite(id: string, favorite: boolean): Promise<void>;
 
   latestNudge(): Promise<Nudge | null>;
-  sendNudge(): Promise<void>;
+  sendNudge(spaceId: string): Promise<void>;
 
   listMemories(): Promise<Memory[]>;
   createMemory(input: MemoryInput): Promise<{ id: string }>;
   deleteMemory(id: string): Promise<void>;
 
   listPlans(): Promise<Plan[]>;
-  addPlan(description: string): Promise<void>;
+  addPlan(spaceId: string, description: string): Promise<void>;
   setPlanDone(id: string, done: boolean): Promise<void>;
   deletePlan(id: string): Promise<void>;
 
@@ -47,7 +69,7 @@ export interface Repo {
   setSignature(path: string | null): Promise<void>;
 
   listVouchers(): Promise<Voucher[]>;
-  giveVoucher(input: VoucherInput): Promise<void>;
+  giveVoucher(spaceId: string, input: VoucherInput): Promise<void>;
   useVoucher(id: string): Promise<void>;
   withdrawVoucher(id: string): Promise<void>;
   exportData(): Promise<unknown>;
@@ -55,6 +77,10 @@ export interface Repo {
   /** Marca de cambios para la sincronización de la vista previa. */
   version?(): number;
 }
+
+export const STALE_SPACE = "Cambiaste de espacio. Vuelve a abrir esta página antes de continuar.";
+/** El mismo texto que lanza la base (guard_paused_space). */
+export const PAUSED_SPACE = "Este espacio está en pausa: por ahora no se puede enviar ni cambiar nada.";
 
 export class RepoError extends Error {
   constructor(message: string, readonly userMessage: string) {

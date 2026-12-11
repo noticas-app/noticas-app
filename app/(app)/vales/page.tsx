@@ -22,9 +22,11 @@ export default async function VouchersPage() {
         <IlluTicket size={84} className="hidden shrink-0 sm:block" />
       </header>
       <VoucherBook
+        spaceId={viewer.spaceId}
         meId={viewer.me.id}
         partnerName={partner}
         hasPartner={Boolean(viewer.partner)}
+        paused={viewer.space.paused}
         received={vouchers.filter((v) => v.recipientId === viewer.me.id)}
         given={vouchers.filter((v) => v.authorId === viewer.me.id)}
       />

@@ -23,15 +23,15 @@ test("2. acceso autorizado de Laura", async ({ page }) => {
   await expect(page.getByTestId("subline")).toContainText("Iván pensó en ti");
 });
 
-test("3. rechazo de usuarios externos y de visitantes sin sesión", async ({ page }) => {
+test("3. visitantes sin sesión fuera; una cuenta sin espacio no ve datos", async ({ page }) => {
   await page.goto("/inicio");
   await expect(page).toHaveURL(/\/entrar$/);
   await page.goto("/noticas");
   await expect(page).toHaveURL(/\/entrar$/);
   await signIn(page, "extrano");
-  await expect(page.getByTestId("no-access")).toBeVisible();
+  await expect(page.getByTestId("onboarding")).toBeVisible();
   await page.goto("/inicio");
-  await expect(page).toHaveURL(/\/sin-acceso$/);
+  await expect(page).toHaveURL(/\/empezar$/);
   expect((await page.request.get("/api/export")).status()).toBe(401);
 });
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getRepo } from "@/lib/data";
 import { formatLongDate, formatTime, formatWhen } from "@/lib/time";
+import { OtherSpaceNotice } from "@/components/OtherSpaceNotice";
 import { prefersHand } from "@/components/paper";
 import { NoteReader } from "./NoteReader";
 
@@ -13,11 +14,16 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
   const repo = await getRepo();
   const viewer = (await repo.getViewer())!;
   const note = await repo.getNote(id);
-  // También cubre las notas programadas: antes de su hora no existen para quien las recibe.
-  if (!note) notFound();
+  if (!note) {
+    // Un aviso o un enlace puede traer una notica de otro espacio propio.
+    const elsewhere = await repo.locateNote(id);
+    if (elsewhere) return <OtherSpaceNotice title="Esta notica está en otro espacio" spaceId={elsewhere.spaceId} partnerName={elsewhere.partnerName} noteId={id} />;
+    // También cubre las notas programadas: antes de su hora no existen para quien las recibe.
+    notFound();
+  }
 
   const mine = note.authorId === viewer.me.id;
-  const partner = viewer.partner?.displayName ?? "";
+  const partner = viewer.partner?.displayName ?? "la otra persona";
   const when = note.deliveredAt ?? note.createdAt;
   const pending = mine && note.status === "sent" && note.deliveredAt && new Date(note.deliveredAt) > new Date();
 
@@ -25,6 +31,7 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
     <NoteReader
       note={note}
       mine={mine}
+      paused={viewer.space.paused}
       hand={prefersHand(viewer, note.content)}
       signerName={mine ? viewer.me.displayName : partner}
       heading={mine ? `Para ${partner}` : `De ${partner}`}

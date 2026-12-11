@@ -9,7 +9,9 @@ import { GoogleButton } from "./GoogleButton";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-ink/15 bg-paper px-3.5 text-[1.05rem] outline-none focus:border-ink/45";
 
-export function LoginForm({ preview, configured, oauthError }: { preview: boolean; configured: boolean; oauthError: string | null }) {
+export function LoginForm({ preview, configured, emailLogin, invited, oauthError }: {
+  preview: boolean; configured: boolean; emailLogin: boolean; invited: boolean; oauthError: string | null;
+}) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -24,6 +26,7 @@ export function LoginForm({ preview, configured, oauthError }: { preview: boolea
       <div className="paper paper-crema px-7 pb-8 pt-9">
         <LogoMark size={32} />
         <h1 className="mt-4 text-[2rem] font-[440] leading-tight">Entrar</h1>
+        {invited && <p className="mt-3 text-[0.98rem]" data-testid="invited-hint">Te invitaron a un rinconcito. Entra para ver la invitación.</p>}
 
         {preview ? (
           <div className="mt-5 flex flex-col gap-3">
@@ -37,7 +40,7 @@ export function LoginForm({ preview, configured, oauthError }: { preview: boolea
             ))}
             <form action={() => previewSignInAction("extrano")}>
               <button className="press min-h-11 w-full rounded-full px-5 text-[0.92rem] text-ink-soft underline underline-offset-4" data-testid="preview-extrano">
-                Probar como alguien no invitado
+                Probar como alguien nuevo
               </button>
             </form>
           </div>
@@ -45,11 +48,12 @@ export function LoginForm({ preview, configured, oauthError }: { preview: boolea
           <p className="mt-4 text-[0.98rem]">Noticas todavía no está conectada a su base de datos. Revisa el README para configurarla.</p>
         ) : (
           <>
-            <div className="mt-5">
+            <div className="mt-5 flex flex-col gap-4">
+              <p className="text-[0.98rem] text-ink-soft">Si es tu primera vez, tu cuenta se crea al entrar con Google.</p>
               <GoogleButton initialError={oauthError} />
             </div>
-            <p className="mt-5 border-t border-ink/15 pt-3 text-center text-[0.92rem] text-ink-soft">o con tu correo</p>
-            {step === "email" ? (
+            {emailLogin && <p className="mt-5 border-t border-ink/15 pt-3 text-center text-[0.92rem] text-ink-soft">o con tu correo</p>}
+            {!emailLogin ? null : step === "email" ? (
               <form
                 className="mt-5 flex flex-col gap-4"
                 onSubmit={(e) => {
@@ -62,7 +66,7 @@ export function LoginForm({ preview, configured, oauthError }: { preview: boolea
                   });
                 }}
               >
-                <p className="text-[0.98rem] text-ink-soft">Noticas es solo por invitación. Escribe tu correo y te mandamos un código para entrar.</p>
+                <p className="text-[0.98rem] text-ink-soft">Si ya tienes cuenta, escribe tu correo y te mandamos un código para entrar.</p>
                 <label className="text-[0.95rem]">Tu correo
                   <input type="email" required autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
                 </label>
@@ -83,7 +87,7 @@ export function LoginForm({ preview, configured, oauthError }: { preview: boolea
                   });
                 }}
               >
-                <p className="text-[0.98rem] text-ink-soft">Si tu correo está invitado, te llegó un código. Escríbelo aquí.</p>
+                <p className="text-[0.98rem] text-ink-soft">Si tu correo tiene una cuenta, te llegó un código. Escríbelo aquí.</p>
                 <label className="text-[0.95rem]">Código
                   <input
                     required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={10}

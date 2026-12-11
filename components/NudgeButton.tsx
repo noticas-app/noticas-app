@@ -7,7 +7,7 @@ import { nudgeAction } from "@/app/actions";
 import { useToast } from "./Toast";
 
 /** «Pensé en ti»: un gesto discreto, sin historial ni contadores. */
-export function NudgeButton({ partnerName }: { partnerName: string }) {
+export function NudgeButton({ spaceId, partnerName }: { spaceId: string; partnerName: string }) {
   const [pending, start] = useTransition();
   const [sent, setSent] = useState(false);
   const toast = useToast();
@@ -19,7 +19,7 @@ export function NudgeButton({ partnerName }: { partnerName: string }) {
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const r = await nudgeAction();
+          const r = await nudgeAction(spaceId);
           if (r.ok) {
             setSent(true);
             toast(`Listo. A ${partnerName} le llegó tu «Pensé en ti».`);

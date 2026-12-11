@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
+import { HiddenSpaces } from "@/components/HiddenSpaces";
+import { InvitePanel } from "@/components/InvitePanel";
+import { SpaceControls } from "@/components/SpaceControls";
 import { getRepo } from "@/lib/data";
 import { SignaturePad } from "@/components/SignaturePad";
 import { getSensory } from "@/lib/sensory-server";
+import { formatLongDate } from "@/lib/time";
 import { AccountSection, NotificationSettings, ProfileForm } from "./ProfileClient";
 import { SensorySettings } from "./SensorySettings";
 
@@ -16,8 +20,15 @@ export default async function ProfilePage() {
     <div className="flex max-w-2xl flex-col gap-12">
       <header>
         <h1 className="text-[2.15rem] font-[420] leading-tight">{viewer.me.displayName}</h1>
-        <p className="mt-1 text-ink-soft">{viewer.partner ? `Compartes este rinconcito con ${viewer.partner.displayName}.` : "Tu rinconcito espera a la otra persona."}</p>
+        <p className="mt-1 text-ink-soft">{viewer.partner ? `Compartes este rinconcito con ${viewer.partner.displayName}.` : viewer.space.neverPaired ? "Tu rinconcito espera a la otra persona." : "La otra persona ya no está en este espacio."}</p>
       </header>
+
+      {viewer.canInvite && (
+        <section aria-labelledby="invitar" className="flex flex-col gap-3">
+          <h2 id="invitar" className="text-[1.35rem] font-[450]">Invitar</h2>
+          <div className="max-w-md"><InvitePanel spaceId={viewer.spaceId} /></div>
+        </section>
+      )}
 
       <ProfileForm displayName={viewer.me.displayName} handwriting={viewer.me.handwriting} />
 
@@ -44,7 +55,21 @@ export default async function ProfilePage() {
         </div>
       </section>
 
-      <AccountSection preview={repo.mode === "preview"} />
+      <SpaceControls
+        key={viewer.spaceId}
+        spaceId={viewer.spaceId}
+        partnerName={viewer.partner?.displayName ?? null}
+        paused={viewer.space.paused}
+        pausedByMe={viewer.space.pausedByMe}
+        deletion={viewer.space.deletion && {
+          mine: viewer.space.deletion.mine,
+          date: viewer.space.deletion.purgeAfter ? formatLongDate(viewer.space.deletion.purgeAfter) : null,
+        }}
+      />
+
+      <HiddenSpaces spaces={viewer.hidden} />
+
+      <AccountSection deletesOn={viewer.accountDeletesAt ? formatLongDate(viewer.accountDeletesAt) : null} />
     </div>
   );
 }
