@@ -5,6 +5,7 @@ import { formatWhen } from "@/lib/time";
 import { readReceipt, receiptLabel } from "@/lib/receipts";
 import { LogoMark } from "./Logo";
 import { ReadReceipt } from "./ReadReceipt";
+import { SONG_CARD_LABEL, SongMark } from "./SongMark";
 import { PostageStamp, Postmark } from "./illustrations";
 
 function hash(id: string) {
@@ -70,13 +71,15 @@ export function NoteCard({
   const fresh = unread && Date.now() - new Date(delivered).getTime() < FRESH_MS;
   // Solo las que escribió quien mira y ya llegaron (ver lib/receipts.ts).
   const receipt = readReceipt(note, viewer.me.id);
+  // Una notica con canción lo avisa (en un sobre «Ábrelo cuando…» sin abrir no: sería adelantar la sorpresa).
+  const hasSong = Boolean(note.musicUrl) && !sealedOpenWhen;
   const pad = note.paperStyle === "tarjeta" ? "p-6 pt-7" : size === "lg" ? "p-6 pt-7" : "p-5 pt-6";
   return (
     <Link
       href={`/notica/${note.id}`}
       className={`group block rounded-[3px] outline-none ${fresh ? "fresh" : ""}`}
       style={paperVars(note.id, { maxTilt: mural ? 2.6 : 1.6 })}
-      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}${receipt ? `, ${receiptLabel(receipt).toLowerCase()}` : ""}`}
+      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}${hasSong ? `, ${SONG_CARD_LABEL}` : ""}${receipt ? `, ${receiptLabel(receipt).toLowerCase()}` : ""}`}
       data-testid="note-card"
       data-unread={unread || undefined}
       data-style={note.paperStyle}
@@ -101,8 +104,11 @@ export function NoteCard({
           )}
           <footer className="meta mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5 pt-4 text-[0.8125rem]">
             <span className="whitespace-nowrap">{whoLabel(note, viewer)}</span>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
-              {formatWhen(delivered)}
+            {/* La fecha no se parte; si con las marcas (canción, visto) no cabe en una columna angosta,
+                las marcas bajan a su propia línea en vez de salirse de la hoja. */}
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 tabular-nums">
+              <span className="whitespace-nowrap">{formatWhen(delivered)}</span>
+              {hasSong && <SongMark />}
               {receipt && <ReadReceipt receipt={receipt} />}
             </span>
           </footer>

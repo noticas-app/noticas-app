@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { saveNoteAction } from "@/app/actions";
 import { IconBack, IconClose, IconDraw, IconEye, IconMusic, IconPhoto } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
+import { SongHint } from "@/components/SongHint";
 import { PostageStamp, Signature } from "@/components/illustrations";
 import { paperClass } from "@/components/paper";
 import { SignaturePad } from "@/components/SignaturePad";
@@ -498,6 +499,7 @@ export function NoteEditor({
                 className="mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40 aria-invalid:border-terracota-ink"
               />
               {musicInvalid && <span className="mt-1 block text-[0.85rem] text-terracota-ink">Usa un enlace de Spotify, Apple Music, YouTube, Deezer o SoundCloud.</span>}
+              {!musicInvalid && <SongHint value={d.musicUrl} />}
             </label>
           )}
         </fieldset>

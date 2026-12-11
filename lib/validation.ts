@@ -13,6 +13,11 @@ export function cleanText(value: string): string {
     .trim();
 }
 
+// Un enlace válido no siempre se puede incrustar: lib/song.ts (`parseSong`) solo
+// reconoce videos y listas de YouTube y pistas, álbumes, listas, episodios,
+// podcasts y artistas de open.spotify.com. Lo demás (canales, búsquedas,
+// spotify.link, ids mal formados, Apple Music, Deezer, SoundCloud…) se acepta
+// aquí y se queda con el enlace externo de siempre. Es una brecha intencional.
 const MUSIC_HOSTS = [
   "open.spotify.com",
   "spotify.link",
@@ -20,6 +25,7 @@ const MUSIC_HOSTS = [
   "www.youtube.com",
   "youtube.com",
   "music.youtube.com",
+  "m.youtube.com",
   "youtu.be",
   "www.deezer.com",
   "deezer.com",

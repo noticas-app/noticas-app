@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { editNoteAction } from "@/app/actions";
 import { paperClass } from "@/components/paper";
+import { SongHint } from "@/components/SongHint";
 import { useToast } from "@/components/Toast";
 import type { NoteDetail } from "@/lib/types";
 import { isMusicUrl } from "@/lib/validation";
@@ -76,6 +77,7 @@ export function NoteInlineEditor({
           data-testid="edit-music"
         />
         {musicInvalid && <span className="mt-1 block text-[0.85rem] text-terracota-ink">Usa un enlace de Spotify, Apple Music, YouTube, Deezer o SoundCloud.</span>}
+        {!musicInvalid && <SongHint value={music} />}
       </label>
 
       {error && <p id="edit-error" role="alert" className="rounded-md bg-rosa/60 px-4 py-3 text-[0.95rem]" data-testid="edit-error">{error}</p>}

@@ -1,7 +1,9 @@
 import type { Ink, PaperColor, PaperStyle, Stamp } from "@/lib/types";
+import { parseSong, type SongMeta } from "@/lib/song";
 import { IconMusic } from "./icons";
 import { PostageStamp, Signature } from "./illustrations";
 import { paperClass, paperVars, tapePattern } from "./paper";
+import { SongPreview } from "./SongPreview";
 
 export function musicLabel(url: string) {
   try {
@@ -25,7 +27,7 @@ const SHEET_PAD: Record<PaperStyle, string> = {
 /** La hoja completa de una notica, tal como la ve quien la recibe. */
 export function NoteSheet({
   uid, content, paperColor, paperStyle, ink = "grafito", stamp = "ninguna", hand, signerName, signaturePath,
-  dateLabel, musicUrl, images = [], tape = true,
+  dateLabel, musicUrl, songMeta, images = [], tape = true,
 }: {
   uid: string;
   content: string;
@@ -38,11 +40,18 @@ export function NoteSheet({
   signaturePath?: string | null;
   dateLabel?: string;
   musicUrl?: string | null;
+  /**
+   * Solo en la lectura: los metadatos de la canción (título, autor, portada) que
+   * el servidor consulta aparte. Si llega, una canción de YouTube o Spotify se
+   * muestra como tarjeta con reproductor; sin él (borrador, listas) queda el enlace.
+   */
+  songMeta?: Promise<SongMeta | null>;
   images?: { id: string; url: string; type: "photo" | "drawing" }[];
   tape?: boolean;
 }) {
   const ruledHand = paperStyle === "cuaderno" && hand;
   const vars = paperVars(uid);
+  const song = musicUrl && songMeta ? parseSong(musicUrl) : null;
   return (
     <div
       className={`${paperClass(paperStyle, paperColor)} ink-${ink} ${SHEET_PAD[paperStyle]}`}
@@ -76,7 +85,9 @@ export function NoteSheet({
         </div>
       )}
 
-      {musicUrl && (
+      {musicUrl && song && songMeta ? (
+        <SongPreview key={song.key} url={musicUrl} song={song} meta={songMeta} />
+      ) : musicUrl && (
         <a
           href={musicUrl}
           target="_blank"

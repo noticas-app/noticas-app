@@ -108,7 +108,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
     authorId: I, recipientId: L, paperColor: "crema", paperStyle: "carta", ink: "azul", stamp: "montana", signaturePath: DEMO_SIGNATURE, createdAt: ago(20),
     content:
       "Hoy estuve pensando en lo bonito que es conocer a alguien sin afán. Me gusta que hablemos de todo y de nada, que nos riamos de bobadas y que a veces no haga falta decir mucho.\n\nNo sé bien cómo terminar esta cartica, así que solo te dejo esto: me alegra que existas por aquí cerca.",
-    musicUrl: "https://open.spotify.com/track/0example",
+    musicUrl: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
   });
   const d = note({ authorId: I, recipientId: L, content: "Que te vaya muy bien en la presentación. Vas a estar increíble.", paperColor: "rosa", kind: "del_dia", ink: "sepia", signaturePath: DEMO_SIGNATURE, createdAt: ago(3) });
   const e = note({ authorId: I, recipientId: L, content: "Respira. Todo va a salir bien, y si no, aquí estoy para un café.", paperColor: "lavanda", kind: "abre_cuando", envelopeTitle: "Cuando tengas un día difícil", createdAt: ago(26) });

@@ -302,3 +302,10 @@ html[data-motion="calma"]::view-transition-group(*),
 html[data-motion="calma"]::view-transition-old(*),
 html[data-motion="calma"]::view-transition-new(*) { animation: none !important; }
 html[data-motion="calma"] .lift, html[data-motion="calma"] .lift:hover, html[data-motion="calma"] .press:active { transform: none !important; }
+
+/* ------------------------------------------------------------------
+   Canción en la lectura: el reproductor aparece con un fundido corto
+   (con movimiento reducido o en calma, el bloque de arriba lo acorta).
+   ------------------------------------------------------------------ */
+@keyframes song-in { from { opacity: 0; } to { opacity: 1; } }
+.song-in { animation: song-in 180ms var(--ease-out) both; }

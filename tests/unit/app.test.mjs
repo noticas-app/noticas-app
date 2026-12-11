@@ -51,8 +51,10 @@ const { notifyOnce, notifyUser } = await import('../../lib/push.ts');
 const { runPurge } = await import('../../lib/purge.ts');
 const { isPushEndpoint } = await import('../../lib/push-endpoint.ts');
 const { authorizedCron } = await import('../../lib/cron-auth.ts');
-const { noteEditSchema, noteInputSchema } = await import('../../lib/validation.ts');
+const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
+const { parseSong, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN } = await import('../../lib/song.ts');
+const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
 function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () => false } = {}) {
@@ -474,4 +476,407 @@ test('vistos: textos en español de Colombia', () => {
   assert.equal(receiptLabel({ state: 'seen', at: '2025-12-31T23:59:00Z' }, new Date('2026-01-01T15:00:00Z')), 'Vista el 31 dic 2025, 6:59 p. m.');
   // El mes abreviado puede tener 3 o 4 letras según el ICU («sep» / «sept»).
   assert.match(receiptLabel({ state: 'seen', at: '2026-09-05T20:20:00Z' }, now), /^Vista el 5 [a-zñ]{3,4}, 3:20 p\. m\.$/);
+});
+
+// ---------------------------------------------------------------- canciones
+
+const YT = 'dQw4w9WgXcQ';
+const YT_LIST = 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+const SP = '4uLU6hMCjMI75M1A2tKUQC';
+
+test('canción: YouTube de video en todas sus formas → reproductor sin cookies', () => {
+  const embed = `https://www.youtube-nocookie.com/embed/${YT}`;
+  for (const url of [
+    `https://youtu.be/${YT}`,
+    `https://youtu.be/${YT}/`,
+    `https://youtu.be/${YT}?t=43&si=abc`,
+    `https://www.youtube.com/watch?v=${YT}`,
+    `https://youtube.com/watch?v=${YT}`,
+    `https://www.youtube.com/watch?feature=share&v=${YT}&t=10s`,
+    `https://www.youtube.com/watch/?v=${YT}`,
+    `https://www.youtube.com/shorts/${YT}`,
+    `https://www.youtube.com/shorts/${YT}?feature=share`,
+    `https://www.youtube.com/embed/${YT}`,
+    `https://www.youtube.com/live/${YT}`,
+    `https://music.youtube.com/watch?v=${YT}`,
+    `https://music.youtube.com/watch?v=${YT}&si=xyz`,
+    `https://m.youtube.com/watch?v=${YT}`,
+    `https://m.youtube.com/shorts/${YT}`,
+    `https://m.youtube.com/watch?v=${YT}&feature=youtu.be`,
+    `https://www.youtube.com/watch?v=${YT}&list=${YT_LIST}`, // con `v` gana el video
+    `  https://youtu.be/${YT}  `,
+    `https://WWW.YOUTUBE.COM/watch?v=${YT}`, // el host se normaliza a minúsculas
+    `https://YouTu.be/${YT}`,
+  ]) {
+    const song = parseSong(url);
+    assert.ok(song, url);
+    assert.equal(song.provider, 'youtube', url);
+    assert.equal(song.kind, 'video', url);
+    assert.equal(song.id, YT, url);
+    assert.equal(song.embedUrl, embed, url);
+    assert.equal(song.openUrl, `https://www.youtube.com/watch?v=${YT}`, url);
+    assert.equal(song.key, `youtube:video:${YT}`, url);
+  }
+});
+
+test('canción: listas de YouTube → videoseries', () => {
+  for (const url of [
+    `https://www.youtube.com/playlist?list=${YT_LIST}`,
+    `https://youtube.com/playlist?list=${YT_LIST}&si=abc`,
+    `https://music.youtube.com/playlist?list=${YT_LIST}`,
+    `https://www.youtube.com/watch?list=${YT_LIST}`,
+    `https://music.youtube.com/watch?list=${YT_LIST}`,
+    `https://www.youtube.com/embed/videoseries?list=${YT_LIST}`,
+  ]) {
+    const song = parseSong(url);
+    assert.ok(song, url);
+    assert.equal(song.kind, 'playlist', url);
+    assert.equal(song.id, YT_LIST, url);
+    assert.equal(song.embedUrl, `https://www.youtube-nocookie.com/embed/videoseries?list=${YT_LIST}`, url);
+    assert.equal(song.openUrl, `https://www.youtube.com/playlist?list=${YT_LIST}`, url);
+  }
+});
+
+test('canción: Spotify de todos los tipos, con prefijo intl y parámetros', () => {
+  for (const kind of ['track', 'album', 'playlist', 'episode', 'show', 'artist']) {
+    for (const url of [
+      `https://open.spotify.com/${kind}/${SP}`,
+      `https://open.spotify.com/${kind}/${SP}/`,
+      `https://open.spotify.com/${kind}/${SP}?si=0123456789abcdef`,
+      `https://open.spotify.com/intl-es/${kind}/${SP}`,
+      `https://open.spotify.com/intl-pt/${kind}/${SP}?si=x&utm_source=copy-link`,
+      `https://OPEN.SPOTIFY.COM/${kind}/${SP}`,
+    ]) {
+      const song = parseSong(url);
+      assert.ok(song, url);
+      assert.equal(song.provider, 'spotify', url);
+      assert.equal(song.kind, kind, url);
+      assert.equal(song.embedUrl, `https://open.spotify.com/embed/${kind}/${SP}`, url);
+      assert.equal(song.openUrl, `https://open.spotify.com/${kind}/${SP}`, url);
+    }
+  }
+});
+
+test('canción: la consulta oEmbed se arma solo con el tipo y el id', () => {
+  const yt = parseSong(`https://youtu.be/${YT}?evil=https://evil.example/&t=1`);
+  assert.equal(yt.oembedUrl, `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${YT}`)}&format=json`);
+  const sp = parseSong(`https://open.spotify.com/intl-es/track/${SP}?si=1#frag`);
+  assert.equal(sp.oembedUrl, `https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/track/${SP}`)}`);
+  assert.equal(new URL(yt.oembedUrl).host, 'www.youtube.com');
+  assert.equal(new URL(sp.oembedUrl).host, 'open.spotify.com');
+  // Nada del enlace original sobrevive en lo que se construye.
+  for (const song of [yt, sp]) for (const text of [song.embedUrl, song.oembedUrl, song.openUrl]) assert.doesNotMatch(text, /evil|frag|si=1/);
+});
+
+test('canción: lo que no se puede incrustar devuelve null', () => {
+  const bad = [
+    // Anfitriones parecidos o engañosos
+    `https://youtube.com.evil.com/watch?v=${YT}`,
+    `https://www.youtube.com.evil.com/watch?v=${YT}`,
+    `https://evil.com/youtube.com/watch?v=${YT}`,
+    `https://evil.com/?u=https://youtu.be/${YT}`,
+    `https://notyoutube.com/watch?v=${YT}`,
+    `https://youtube.com.:443/watch?v=${YT}`,
+    `https://youtu.be.evil.com/${YT}`,
+    `https://open.spotify.com.evil.com/track/${SP}`,
+    `https://evilopen.spotify.com/track/${SP}`,
+    `https://spotify.com/track/${SP}`,
+    `https://play.spotify.com/track/${SP}`,
+    `https://www.youtube-nocookie.com/embed/${YT}`,
+    // Credenciales y puertos
+    `https://youtube.com@evil.com/watch?v=${YT}`,
+    `https://www.youtube.com:evil@evil.com/watch?v=${YT}`,
+    `https://user:pass@www.youtube.com/watch?v=${YT}`,
+    `https://user@open.spotify.com/track/${SP}`,
+    `https://www.youtube.com:8443/watch?v=${YT}`,
+    `https://open.spotify.com:444/track/${SP}`,
+    `https://www.youtube.com\\@evil.com/watch?v=${YT}`,
+    // Protocolos
+    `http://www.youtube.com/watch?v=${YT}`,
+    `http://open.spotify.com/track/${SP}`,
+    `javascript:alert(1)//youtu.be/${YT}`,
+    `data:text/html,https://youtu.be/${YT}`,
+    `ftp://youtu.be/${YT}`,
+    `//youtu.be/${YT}`,
+    `youtu.be/${YT}`,
+    // Ids faltantes o mal formados
+    'https://youtu.be/',
+    'https://youtu.be',
+    'https://www.youtube.com/watch',
+    'https://www.youtube.com/watch?v=',
+    'https://www.youtube.com/watch?v=short',
+    `https://www.youtube.com/watch?v=${YT}x`,
+    `https://www.youtube.com/watch?v=${YT.slice(0, 10)}`,
+    'https://www.youtube.com/watch?v=aaaaaaaaaa!',
+    `https://www.youtube.com/watch?v=<script>`,
+    `https://www.youtube.com/watch?v=${YT.slice(0, 10)}&list=${YT_LIST}`, // `v` malo no se rescata con la lista
+    `https://www.youtube.com/watch?v=%41%41%41%41%41%41%41%41%41%41%41%41`, // 12 letras
+    'https://www.youtube.com/playlist',
+    'https://www.youtube.com/playlist?list=',
+    'https://www.youtube.com/playlist?list=abc',
+    'https://www.youtube.com/playlist?list=a%20b%20c%20d%20e%20f%20g',
+    'https://www.youtube.com/shorts/',
+    'https://www.youtube.com/shorts/short',
+    `https://www.youtube.com/shorts/${YT}/extra`,
+    `https://www.youtube.com/channel/${YT}`,
+    `https://www.youtube.com/@canal`,
+    `https://www.youtube.com//watch?v=${YT}`,
+    `https://www.youtube.com/embed/videoseries`,
+    `https://music.youtube.com/shorts/${YT}`,
+    `https://music.youtube.com/embed/${YT}`,
+    `https://youtu.be/${YT}/extra`,
+    `https://youtu.be//${YT}`,
+    'https://open.spotify.com/track/',
+    'https://open.spotify.com/track/short',
+    `https://open.spotify.com/track/${SP}x`,
+    `https://open.spotify.com/track/${SP.slice(0, 21)}`,
+    `https://open.spotify.com/track/${SP.slice(0, 21)}-`,
+    `https://open.spotify.com/track/${SP.slice(0, 21)}_`,
+    `https://open.spotify.com/${SP}`,
+    `https://open.spotify.com/track/${SP}/extra`,
+    `https://open.spotify.com/podcast/${SP}`,
+    `https://open.spotify.com/user/someone/playlist/${SP}`,
+    `https://open.spotify.com/intl-es/${SP}`,
+    `https://open.spotify.com/intl-es/intl-pt/track/${SP}`,
+    `https://open.spotify.com/intl-ES/track/${SP}`,
+    `https://open.spotify.com/intl-esp/track/${SP}`,
+    `https://open.spotify.com/embed/track/${SP}`,
+    `https://open.spotify.com//track/${SP}`,
+    'https://open.spotify.com/',
+    // Otras plataformas y enlaces cortos: solo enlace externo
+    'https://spotify.link/abc123',
+    'https://music.apple.com/co/album/algo/123',
+    'https://www.deezer.com/track/123',
+    'https://soundcloud.com/artista/cancion',
+    // Valores que ni son texto
+    '', '   ', 'not a url', null, undefined, 42, {}, [],
+    `https://youtu.be/${YT}${'a'.repeat(600)}`,
+  ];
+  for (const value of bad) assert.equal(parseSong(value), null, String(value));
+});
+
+test('canción: oEmbed de YouTube y Spotify se valida y se limpia', () => {
+  const yt = parseSong(`https://youtu.be/${YT}`);
+  const sp = parseSong(`https://open.spotify.com/track/${SP}`);
+  const real = {
+    title: 'Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)', author_name: 'Rick Astley', type: 'video',
+    thumbnail_url: `https://i.ytimg.com/vi/${YT}/hqdefault.jpg`, thumbnail_width: 480, thumbnail_height: 360,
+    html: '<iframe src="https://evil.example/"></iframe>',
+  };
+  assert.deepEqual(validateOembed(real, yt), {
+    key: yt.key, title: real.title, author: 'Rick Astley',
+    thumbnail: { src: `https://i.ytimg.com/vi/${YT}/hqdefault.jpg`, width: 480, height: 360 },
+  });
+  const meta = validateOembed(real, yt);
+  assert.deepEqual(Object.keys(meta).sort(), ['author', 'key', 'thumbnail', 'title'], 'el html de oEmbed nunca pasa');
+
+  // Spotify no trae autor; la portada puede venir de i.scdn.co o de spotifycdn.com.
+  for (const src of [
+    'https://image-cdn-ak.spotifycdn.com/image/ab67616d00001e02255e',
+    'https://image-cdn-fa.spotifycdn.com/image/ab67616d00001e02255e',
+    'https://i.scdn.co/image/ab67706f0000000221a4',
+    'https://mosaic.scdn.co/300/abc',
+  ]) {
+    const out = validateOembed({ title: 'Never Gonna Give You Up', thumbnail_url: src, thumbnail_width: 300, thumbnail_height: 300 }, sp);
+    assert.equal(out.author, null);
+    assert.equal(out.thumbnail?.src, src, src);
+  }
+  // Sin medidas válidas se usan las típicas de cada proveedor.
+  assert.deepEqual(validateOembed({ title: 'x', thumbnail_url: real.thumbnail_url, thumbnail_width: '480', thumbnail_height: -1 }, yt).thumbnail, { src: real.thumbnail_url, width: 480, height: 360 });
+  assert.deepEqual(validateOembed({ title: 'x', thumbnail_url: 'https://i.scdn.co/image/a', thumbnail_width: 1.5 }, sp).thumbnail, { src: 'https://i.scdn.co/image/a', width: 300, height: 300 });
+  // La consulta y el ancla se quitan (next.config.ts solo acepta la URL sin parámetros).
+  assert.equal(validateOembed({ title: 'x', thumbnail_url: `https://i.ytimg.com/vi/${YT}/hqdefault.jpg?sqp=abc#x` }, yt).thumbnail.src, `https://i.ytimg.com/vi/${YT}/hqdefault.jpg`);
+});
+
+test('canción: oEmbed con formas inesperadas no pasa', () => {
+  const yt = parseSong(`https://youtu.be/${YT}`);
+  const sp = parseSong(`https://open.spotify.com/track/${SP}`);
+  for (const raw of [null, undefined, 'texto', 42, true, [], [{ title: 'x' }], {}, { title: '' }, { title: '   ' }, { title: 42 }, { title: { a: 1 } }, { title: ['x'] }, { title: '\u0000\u202e' }]) {
+    assert.equal(validateOembed(raw, yt), null, JSON.stringify(raw));
+  }
+  // Un campo malo no tumba lo demás: solo se descarta él.
+  assert.equal(validateOembed({ title: 'x', author_name: { a: 1 } }, yt).author, null);
+  assert.equal(validateOembed({ title: 'x', author_name: 7 }, yt).author, null);
+  assert.equal(validateOembed({ title: 'x', thumbnail_url: 123 }, yt).thumbnail, null);
+
+  // Miniaturas fuera de la lista: nunca llegan a next/image.
+  const thumbs = [
+    'http://i.ytimg.com/vi/abc/hqdefault.jpg',
+    'https://i.ytimg.com.evil.com/vi/abc/hqdefault.jpg',
+    'https://evil.com/i.ytimg.com/vi/abc/hqdefault.jpg',
+    'https://evil.com/vi/abc/hqdefault.jpg',
+    'https://img.youtube.com/vi/abc/hqdefault.jpg',
+    'https://i.ytimg.com@evil.com/vi/abc/hqdefault.jpg',
+    'https://user:pw@i.ytimg.com/vi/abc/hqdefault.jpg',
+    'https://i.ytimg.com:8443/vi/abc/hqdefault.jpg',
+    'https://i.ytimg.com/other/abc.jpg',
+    'https://i.ytimg.com/',
+    'https://yimg.com/vi/abc/hqdefault.jpg',
+    'https://i.scdn.co/image/abc', // de Spotify, no de YouTube
+    'javascript:alert(1)', 'data:image/png;base64,AAAA', '//i.ytimg.com/vi/a/b.jpg', 'i.ytimg.com/vi/a/b.jpg', '',
+    `https://i.ytimg.com/vi/${'a'.repeat(600)}`,
+  ];
+  for (const thumbnail_url of thumbs) assert.equal(validateOembed({ title: 'x', thumbnail_url }, yt).thumbnail, null, thumbnail_url);
+  for (const thumbnail_url of [
+    'https://i.scdn.co.evil.com/image/abc', 'https://evil.com/i.scdn.co/image/abc', 'https://spotifycdn.com/image/abc',
+    'https://xspotifycdn.com/image/abc', 'https://evil.com/spotifycdn.com/image/abc', 'https://image-cdn-ak.spotifycdn.com.evil.com/image/abc',
+    'http://i.scdn.co/image/abc', 'https://i.scdn.co/other/abc', `https://i.ytimg.com/vi/${YT}/hqdefault.jpg`,
+  ]) {
+    assert.equal(validateOembed({ title: 'x', thumbnail_url }, sp).thumbnail, null, thumbnail_url);
+  }
+});
+
+test('canción: textos largos o con caracteres de control se limpian y se recortan', () => {
+  const yt = parseSong(`https://youtu.be/${YT}`);
+  const out = validateOembed({ title: `  Hola\u0000 \u202Emundo\n\t  lindo ${'a'.repeat(400)}`, author_name: `Canal ${'b'.repeat(300)}` }, yt);
+  assert.match(out.title, /^Hola mundo lindo a+…$/);
+  assert.ok(out.title.length <= 160 && out.author.length <= 100);
+  assert.doesNotMatch(out.title, /[\u0000-\u001f\u202e]/);
+  // El texto de HTML queda como texto: React lo escapa al pintarlo.
+  assert.equal(validateOembed({ title: '<img src=x onerror=alert(1)> & "co"' }, yt).title, '<img src=x onerror=alert(1)> & "co"');
+});
+
+test('canción: next.config.ts deja pasar justo lo que la validación acepta', () => {
+  const config = readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8');
+  for (const rules of Object.values(THUMBNAIL_RULES)) {
+    for (const r of rules) {
+      const hostname = r.subdomains ? `**.${r.host}` : r.host;
+      const pathname = r.path === '/' ? '/**' : `${r.path}**`;
+      assert.ok(config.includes(`hostname: "${hostname}", pathname: "${pathname}", search: ""`), `${hostname}${pathname}`);
+    }
+  }
+  assert.match(config, /remotePatterns: \[/);
+  assert.equal((config.match(/protocol: "https"/g) ?? []).length, Object.values(THUMBNAIL_RULES).flat().length, 'todas por https');
+  // Los marcos permitidos son exactamente los dos reproductores, y los iframes salen de esos mismos orígenes.
+  assert.ok(config.includes(`const PLAYER_ORIGINS = ["${YOUTUBE_EMBED_ORIGIN}", "${SPOTIFY_EMBED_ORIGIN}"];`));
+  assert.ok(config.includes('`frame-src ${PLAYER_ORIGINS.join(" ")}`'));
+  assert.equal((config.match(/frame-src/g) ?? []).length, 1);
+  assert.match(config, /"Referrer-Policy", value: "no-referrer"/, 'la política del sitio sigue cerrada; el iframe la relaja solo para sí');
+  for (const url of [`https://youtu.be/${YT}`, `https://www.youtube.com/playlist?list=${YT_LIST}`, `https://open.spotify.com/track/${SP}`]) {
+    assert.ok([YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN].some((o) => parseSong(url).embedUrl.startsWith(`${o}/embed/`)), url);
+  }
+});
+
+test('canción: fetchSongMeta usa solo la URL derivada, con tiempo, caché y sin redirecciones', async () => {
+  const song = parseSong(`https://youtu.be/${YT}?x=https://evil.example/`);
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  const respond = (body, init = {}) => async (url, options) => {
+    calls.push({ url, options });
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200, ...init });
+  };
+  try {
+    globalThis.fetch = respond({ title: 'Una canción', author_name: 'Alguien', thumbnail_url: `https://i.ytimg.com/vi/${YT}/hqdefault.jpg` });
+    const meta = await fetchSongMeta(song);
+    assert.equal(meta.title, 'Una canción');
+    assert.equal(meta.thumbnail.width, 480);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, song.oembedUrl);
+    assert.equal(new URL(calls[0].url).host, 'www.youtube.com');
+    assert.equal(calls[0].options.redirect, 'error');
+    assert.equal(calls[0].options.next.revalidate, 86400);
+    assert.ok(calls[0].options.signal instanceof AbortSignal, 'tiene tiempo máximo');
+    assert.equal(calls[0].options.signal.aborted, false);
+
+    // Cualquier fallo devuelve null y no lanza.
+    globalThis.fetch = respond({ title: 'x' }, { status: 404 });
+    assert.equal(await fetchSongMeta(song), null, '404');
+    globalThis.fetch = respond({ title: 'x' }, { status: 500 });
+    assert.equal(await fetchSongMeta(song), null, '500');
+    globalThis.fetch = respond('<html>no es json</html>');
+    assert.equal(await fetchSongMeta(song), null, 'no es JSON');
+    globalThis.fetch = respond('[]');
+    assert.equal(await fetchSongMeta(song), null, 'forma inesperada');
+    globalThis.fetch = respond(JSON.stringify({ title: 'x'.repeat(40_000) }));
+    assert.equal(await fetchSongMeta(song), null, 'respuesta enorme');
+    globalThis.fetch = respond({ title: 'x' }, { headers: { 'content-length': '999999' } });
+    assert.equal(await fetchSongMeta(song), null, 'content-length enorme');
+    globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+    assert.equal(await fetchSongMeta(song), null, 'sin red');
+    globalThis.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    });
+    const started = Date.now();
+    assert.equal(await fetchSongMeta(song), null, 'tiempo agotado');
+    assert.ok(Date.now() - started < 5000 && Date.now() - started >= 2500, 'espera unos 3 s, no más');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('canción: m.youtube.com (iPhone) se acepta y todo sale del host canónico', () => {
+  for (const url of [`https://m.youtube.com/watch?v=${YT}`, `https://m.youtube.com/shorts/${YT}`, `https://m.youtube.com/playlist?list=${YT_LIST}`]) {
+    assert.equal(isMusicUrl(url), true, url);
+    const song = parseSong(url);
+    assert.ok(song, url);
+    for (const text of [song.embedUrl, song.oembedUrl, song.openUrl]) assert.doesNotMatch(text, /m\.youtube\.com/, text);
+    assert.equal(new URL(song.oembedUrl).host, 'www.youtube.com');
+    assert.equal(new URL(song.embedUrl).host, 'www.youtube-nocookie.com');
+  }
+  assert.equal(isMusicUrl(`https://m.youtube.com.evil.com/watch?v=${YT}`), false);
+  assert.equal(isMusicUrl(`http://m.youtube.com/watch?v=${YT}`), false);
+});
+
+test('canción: lo que isMusicUrl acepta y parseSong no puede incrustar queda como enlace externo', () => {
+  // Brecha intencional (ver lib/validation.ts): válidos para guardar, sin reproductor.
+  for (const url of [
+    'https://www.youtube.com/@canal', 'https://www.youtube.com/results?search_query=hola', `https://www.youtube.com/channel/UC${'a'.repeat(22)}`,
+    'https://music.youtube.com/channel/UCabcdefghijklmnopqrstuv', 'https://music.youtube.com/search?q=hola', 'https://www.youtube.com/watch?v=corto',
+    'https://youtu.be/', 'https://spotify.link/abc123', 'https://open.spotify.com/track/abc', 'https://open.spotify.com/user/alguien',
+    'https://music.apple.com/co/album/x/1', 'https://www.deezer.com/track/1', 'https://soundcloud.com/a/b',
+  ]) {
+    assert.equal(isMusicUrl(url), true, `isMusicUrl ${url}`);
+    assert.equal(parseSong(url), null, `parseSong ${url}`);
+  }
+  // Y a la inversa: nada se incrusta si el enlace no se puede guardar.
+  for (const url of [`https://youtube.com.evil.com/watch?v=${YT}`, `http://youtu.be/${YT}`]) {
+    assert.equal(isMusicUrl(url), false, url);
+    assert.equal(parseSong(url), null, url);
+  }
+});
+
+test('canción: fetchSongMeta corta el cuerpo por trozos al pasar el tope, sin content-length', async () => {
+  const song = parseSong(`https://open.spotify.com/track/${SP}`);
+  const realFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  try {
+    // Un cuerpo que nunca termina: debe cancelarse al pasar 32 KB, no esperar al final.
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream({
+      pull(controller) { pulled += 1; controller.enqueue(encoder.encode('x'.repeat(4096))); },
+      cancel() { cancelled = true; },
+    });
+    globalThis.fetch = async () => new Response(endless, { status: 200 });
+    assert.equal(await fetchSongMeta(song), null);
+    assert.equal(cancelled, true, 'se cancela la lectura');
+    assert.ok(pulled <= 12, `no se descargó de más (${pulled} trozos)`);
+
+    // Un JSON válido repartido en varios trozos pequeños sí se lee entero.
+    const json = JSON.stringify({ title: 'Never Gonna Give You Up', thumbnail_url: 'https://i.scdn.co/image/ab67616d00001e02255e131abc1410833be95673' });
+    const bytes = encoder.encode(json);
+    const chunked = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+        controller.close();
+      },
+    });
+    globalThis.fetch = async () => new Response(chunked, { status: 200 });
+    const meta = await fetchSongMeta(song);
+    assert.equal(meta.title, 'Never Gonna Give You Up');
+    assert.equal(meta.thumbnail.width, 300);
+
+    // Un carácter de varios bytes partido entre trozos no se corrompe.
+    const accents = encoder.encode(JSON.stringify({ title: 'Corazón de melón' }));
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      start(controller) { for (const b of accents) controller.enqueue(new Uint8Array([b])); controller.close(); },
+    }), { status: 200 });
+    assert.equal((await fetchSongMeta(song)).title, 'Corazón de melón');
+
+    // Sin cuerpo.
+    globalThis.fetch = async () => new Response(null, { status: 200 });
+    assert.equal(await fetchSongMeta(song), null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

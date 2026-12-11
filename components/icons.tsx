@@ -64,6 +64,17 @@ export const IconSent = ({ size, ...p }: P) => (
 export const IconSeen = ({ size, ...p }: P) => (
   <svg {...base(size)} strokeWidth={2} {...p}><path d="M2.6 12.8l4.2 4.2 8.2-8.6" /><path d="M11.4 15.6l1.2 1.4 8.8-9.2" /></svg>
 );
+// Reproducir: un triángulo suave, relleno (se lee bien aunque sea pequeño).
+export const IconPlay = ({ size, ...p }: P) => (
+  <svg {...base(size)} fill="currentColor" strokeWidth={1.4} {...p}><path d="M8.6 5.6c-.1-.9.8-1.4 1.5-.9l8.6 5.9c.7.5.7 1.4 0 1.9l-8.6 5.9c-.7.5-1.6 0-1.5-.9V5.6z" /></svg>
+);
+// Marcas de proveedor: siluetas simples de una sola tinta, no los logotipos oficiales.
+export const IconYouTube = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><path d="M4 8.2c0-1.5 1-2.6 2.5-2.7 3.4-.2 7.6-.2 11 0 1.5.1 2.5 1.2 2.5 2.7v7.6c0 1.5-1 2.6-2.5 2.7-3.4.2-7.6.2-11 0C5 18.4 4 17.3 4 15.8V8.2z" /><path d="M10.2 9.4v5.2l4.4-2.6-4.4-2.6z" fill="currentColor" /></svg>
+);
+export const IconSpotify = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><circle cx="12" cy="12" r="8.4" /><path d="M7.6 9.6c3.1-.9 6.4-.6 9 .9" /><path d="M8 12.6c2.6-.7 5.2-.5 7.5.8" /><path d="M8.6 15.4c2-.5 4-.3 5.8.6" /></svg>
+);
 export const IconSpark = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M12 4.2c.5 3.9 2.6 6.4 6.6 7.4-4 1-6.1 3.5-6.6 7.4-.5-3.9-2.6-6.4-6.6-7.4 4-1 6.1-3.5 6.6-7.4z" /></svg>
 );

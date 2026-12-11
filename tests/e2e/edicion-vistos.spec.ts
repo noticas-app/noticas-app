@@ -91,12 +91,13 @@ test("editar: validación en el sitio, cancelar no cambia nada y guardar deja la
   // Guardar de verdad.
   await ivan.page.getByTestId("edit-note").click();
   await ivan.page.getByTestId("edit-content").fill("Versión corregida");
-  await ivan.page.getByTestId("edit-music").fill("https://open.spotify.com/track/abc");
+  await ivan.page.getByTestId("edit-music").fill("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
   await ivan.page.getByTestId("save-edit").click();
   await expect(ivan.page.getByTestId("inline-editor")).toHaveCount(0);
   await expect(ivan.page.getByTestId("edit-note")).toBeFocused();
   await expect(ivan.page.getByTestId("note-sheet")).toContainText("Versión corregida");
-  await expect(ivan.page.getByRole("link", { name: "Escuchar en Spotify" })).toBeVisible();
+  // Un enlace de Spotify con id válido se ve como tarjeta (la prueba de la tarjeta está en cancion.spec.ts).
+  await expect(ivan.page.getByTestId("song-preview").getByRole("link", { name: "Abrir en Spotify" })).toHaveAttribute("href", "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
   await expect(ivan.page.getByTestId("edited-mark")).toContainText("editada");
   // Para lectores de pantalla se dice una sola vez, con la fecha.
   await expect(ivan.page.getByTestId("edited-mark").locator(".visually-hidden")).toHaveText(EDITED);
