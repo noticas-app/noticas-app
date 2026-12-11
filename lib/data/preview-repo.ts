@@ -5,7 +5,7 @@ import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -27,7 +27,7 @@ export const PREVIEW_COOKIE = "noticas_preview_user";
 const MAX_SPACES = 10;
 const GRACE_MS = 7 * 86400e3;
 
-type PNote = Omit<NoteSummary, "isRead" | "isFavorite" | "reaction" | "hasAttachments"> & { spaceId: string };
+type PNote = Omit<NoteSummary, "isRead" | "readAt" | "isFavorite" | "reaction" | "hasAttachments"> & { spaceId: string };
 type PSpace = {
   id: string; members: string[]; paired: boolean;
   pauses: Set<string>; hidden: Set<string>;
@@ -44,7 +44,11 @@ type Store = {
   accountDeletions: Map<string, string>;
   invitations: PInvitation[];
   notes: PNote[];
-  reads: Set<string>;
+  /**
+   * "notaId:personaId" → cuándo la abrió y si se podía compartir en ese
+   * momento (note_reads.shared: lo fija la base al leer, no cambia después).
+   */
+  reads: Map<string, { at: string; shared: boolean }>;
   favs: Set<string>;
   reactions: Map<string, ReactionKind>;
   attachments: { id: string; noteId: string; type: "photo" | "drawing"; url: string }[];
@@ -52,7 +56,7 @@ type Store = {
   memories: (Memory & InSpace)[];
   plans: (Plan & InSpace)[];
   prefs: Record<string, Preferences>;
-  profiles: Record<string, { displayName: string; handwriting: boolean; signaturePath: string | null }>;
+  profiles: Record<string, { displayName: string; handwriting: boolean; signaturePath: string | null; shareReads: boolean }>;
   vouchers: (Voucher & InSpace)[];
 };
 
@@ -74,7 +78,7 @@ function note(p: Partial<PNote> & Pick<PNote, "authorId" | "recipientId" | "cont
     id: crypto.randomUUID(), spaceId: SPACE_ID, paperColor: "mantequilla", paperStyle: "postit", kind: "notica",
     ink: "grafito", stamp: "ninguna", signed: true, signaturePath: null,
     envelopeTitle: null, musicUrl: null, status: "sent", scheduledAt: null, deliveredAt: created,
-    updatedAt: created, archived: false, parentNoteId: null, ...p, createdAt: created,
+    updatedAt: created, editedAt: null, archived: false, parentNoteId: null, ...p, createdAt: created,
   };
 }
 
@@ -82,7 +86,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const defaults = { newNotes: true, reactions: true, surprises: true };
   const s: Store = {
     version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
-    notes: [], reads: new Set(), favs: new Set(), reactions: new Map(),
+    notes: [], reads: new Map(), favs: new Set(), reactions: new Map(),
     attachments: [], nudges: [], memories: [], plans: [], vouchers: [],
     prefs: {
       [I]: { ...defaults, thinkingOfYou: false },
@@ -90,9 +94,9 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
       [S]: { ...defaults, thinkingOfYou: false },
     },
     profiles: {
-      [I]: { displayName: "Iván", handwriting: true, signaturePath: kind === "demo" ? DEMO_SIGNATURE : null },
-      [L]: { displayName: "Laura", handwriting: true, signaturePath: null },
-      [S]: { displayName: "Sam", handwriting: true, signaturePath: null },
+      [I]: { displayName: "Iván", handwriting: true, signaturePath: kind === "demo" ? DEMO_SIGNATURE : null, shareReads: true },
+      [L]: { displayName: "Laura", handwriting: true, signaturePath: null, shareReads: true },
+      [S]: { displayName: "Sam", handwriting: true, signaturePath: null, shareReads: true },
     },
   };
   if (kind === "empty") return s;
@@ -113,8 +117,10 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const sealed = note({ authorId: I, recipientId: L, content: "Buenos días. Que hoy sea un día suavecito.", paperColor: "salvia", scheduledAt: sealedAt, deliveredAt: sealedAt, createdAt: ago(1) });
   const draft = note({ authorId: L, recipientId: I, content: "El otro día me quedé pensando en", status: "draft", deliveredAt: null, createdAt: ago(2) });
   s.notes.push(a, b, c, d, e, f, sealed, draft);
-  s.reads.add(`${a.id}:${L}`);
-  s.reads.add(`${b.id}:${I}`);
+  // La primera de Iván ya la abrió Laura (se ve como «vista»); las demás
+  // enviadas de Iván siguen sin abrir (solo «enviada»).
+  s.reads.set(`${a.id}:${L}`, { at: ago(48), shared: true });
+  s.reads.set(`${b.id}:${I}`, { at: ago(29), shared: true });
   s.reactions.set(a.id, "sonrisa");
   s.favs.add(`${a.id}:${L}`);
   s.nudges.push({ spaceId: SPACE_ID, from: I, to: L, at: ago(0.6) });
@@ -144,6 +150,8 @@ export function resetPreview(kind: "demo" | "empty") {
 }
 
 const deny = () => { throw new RepoError("forbidden", "Esa notica no es tuya o ya no existe."); };
+/** El mismo texto que lanza la base (notes_before_write). */
+const DELIVERED_LOCKED = "Una notica ya entregada solo permite cambiar su texto y su canción.";
 const INVALID_INVITE = "Esa invitación ya no sirve. Pide una nueva.";
 
 export class PreviewRepo implements Repo {
@@ -205,7 +213,7 @@ export class PreviewRepo implements Repo {
       spaces,
       hidden: all.filter((s) => s.hidden),
       accountDeletesAt: store().accountDeletions.get(id) ?? null,
-      me: { id, displayName: p[id].displayName, handwriting: p[id].handwriting, timezone: "America/Bogota", signaturePath: p[id].signaturePath },
+      me: { id, displayName: p[id].displayName, handwriting: p[id].handwriting, timezone: "America/Bogota", signaturePath: p[id].signaturePath, shareReads: p[id].shareReads },
     };
   }
 
@@ -391,11 +399,22 @@ export class PreviewRepo implements Repo {
       && (n.authorId === me || (n.recipientId === me && n.status === "sent" && !!n.deliveredAt && new Date(n.deliveredAt) <= new Date()));
   }
 
+  /** Mismas reglas que note_read_status(): autor, ya entregada, y las dos personas comparten sus lecturas. */
+  private seenAt(n: PNote, me: string): string | null {
+    const profiles = store().profiles;
+    if (n.authorId !== me || n.status !== "sent" || !n.deliveredAt || new Date(n.deliveredAt) > new Date()) return null;
+    if (!profiles[me]?.shareReads || !profiles[n.recipientId]?.shareReads) return null;
+    const read = store().reads.get(`${n.id}:${n.recipientId}`);
+    // Una lectura hecha con el interruptor apagado no se destapa al encenderlo.
+    return read?.shared ? read.at : null;
+  }
+
   private decorate(n: PNote, me: string): NoteSummary {
     const s = store();
     return {
       ...n,
       isRead: n.authorId === me || s.reads.has(`${n.id}:${me}`),
+      readAt: this.seenAt(n, me),
       isFavorite: s.favs.has(`${n.id}:${me}`),
       reaction: s.reactions.get(n.id) ?? null,
       hasAttachments: s.attachments.some((a) => a.noteId === n.id),
@@ -469,6 +488,14 @@ export class PreviewRepo implements Repo {
       if (!n || n.authorId !== me) deny();
       const target = n!;
       const alreadyDelivered = target.status === "sent" && target.deliveredAt && new Date(target.deliveredAt) <= now;
+      // Como el trigger: ya entregada, solo el texto y la canción cambian.
+      if (alreadyDelivered && (
+        target.paperColor !== input.paperColor || target.paperStyle !== input.paperStyle || target.kind !== input.kind
+        || target.ink !== input.ink || target.stamp !== input.stamp || target.signed !== input.signed
+        || target.envelopeTitle !== (input.kind === "abre_cuando" ? input.envelopeTitle : null)
+        || target.parentNoteId !== input.parentNoteId
+      )) throw new RepoError("delivered", DELIVERED_LOCKED);
+      if (alreadyDelivered && (target.content !== input.content || target.musicUrl !== input.musicUrl)) target.editedAt = now.toISOString();
       Object.assign(target, {
         content: input.content, paperColor: input.paperColor, paperStyle: input.paperStyle, kind: input.kind,
         ink: input.ink, stamp: input.stamp, signed: input.signed,
@@ -500,6 +527,21 @@ export class PreviewRepo implements Repo {
     }
     this.touch();
     return { id: n!.id, deliveredAt: n!.deliveredAt };
+  }
+
+  async editNote(input: NoteEditInput) {
+    const { me, spaceId } = await this.write(input.spaceId);
+    const n = store().notes.find((x) => x.id === input.id && x.spaceId === spaceId && x.authorId === me);
+    if (!n || n.status !== "sent" || !n.deliveredAt || new Date(n.deliveredAt) > new Date()) {
+      throw new RepoError("not found", "Esa notica no es tuya, todavía no llega o ya no existe.");
+    }
+    // Como el trigger: la marca solo se mueve si algo cambió de verdad.
+    if (n.content !== input.content || n.musicUrl !== input.musicUrl) n.editedAt = new Date().toISOString();
+    n.content = input.content;
+    n.musicUrl = input.musicUrl;
+    n.updatedAt = new Date().toISOString();
+    this.touch();
+    return { editedAt: n.editedAt };
   }
 
   private async ownNote(id: string) {
@@ -537,7 +579,12 @@ export class PreviewRepo implements Repo {
 
   async markRead(id: string) {
     const me = await this.requireReceived(id);
-    store().reads.add(`${id}:${me}`);
+    const key = `${id}:${me}`;
+    // Como en la base (ignoreDuplicates): la primera lectura es la que cuenta.
+    // Hora y permiso se fijan ahora, como el trigger note_reads_before_write.
+    if (!store().reads.has(key)) {
+      store().reads.set(key, { at: new Date().toISOString(), shared: store().profiles[me]?.shareReads ?? true });
+    }
   }
 
   async setReaction(id: string, reaction: ReactionKind | null) {
@@ -631,6 +678,11 @@ export class PreviewRepo implements Repo {
   async updateProfile(p: { displayName: string; handwriting: boolean }) {
     const me = this.me();
     store().profiles[me] = { ...store().profiles[me], ...p };
+    this.touch();
+  }
+
+  async setShareReads(share: boolean) {
+    store().profiles[this.me()].shareReads = share;
     this.touch();
   }
 

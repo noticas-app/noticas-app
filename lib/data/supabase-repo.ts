@@ -6,20 +6,22 @@ import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
 const BUCKET = "noticas";
 const NOTE_COLUMNS =
-  "id, author_id, recipient_id, content, paper_color, paper_style, ink, stamp, signed, signature_path, note_kind, envelope_title, music_url, status, scheduled_at, delivered_at, created_at, updated_at, author_archived_at, parent_note_id, note_attachments(id), note_reactions(reaction_type)";
+  "id, author_id, recipient_id, content, paper_color, paper_style, ink, stamp, signed, signature_path, note_kind, envelope_title, music_url, status, scheduled_at, delivered_at, created_at, updated_at, edited_at, author_archived_at, parent_note_id, note_attachments(id), note_reactions(reaction_type)";
+/** Tope de la base (note_read_status) por llamada. */
+const READ_STATUS_BATCH = 200;
 
 type Row = Record<string, unknown>;
 
 type Session = {
   id: string;
-  me: { displayName: string; handwriting: boolean; timezone: string; signaturePath: string | null };
+  me: { displayName: string; handwriting: boolean; timezone: string; signaturePath: string | null; shareReads: boolean };
   spaces: Viewer["spaces"];
   deletesAt: string | null;
 };
@@ -61,7 +63,7 @@ export class SupabaseRepo implements Repo {
       const [members, spaces, profiles, pauses, hidden, deletions, accounts] = await Promise.all([
         this.sb.from("space_members").select("space_id, user_id, joined_at").order("joined_at").order("space_id"),
         this.sb.from("spaces").select("id, paired_at"),
-        this.sb.from("profiles").select("id, display_name, handwriting, timezone, signature_path"),
+        this.sb.from("profiles").select("id, display_name, handwriting, timezone, signature_path, share_reads"),
         this.sb.from("space_pauses").select("space_id, user_id"),
         this.sb.from("space_hidden").select("space_id"),
         this.sb.from("space_deletions").select("space_id, requested_by, purge_after"),
@@ -76,7 +78,7 @@ export class SupabaseRepo implements Repo {
       const accountDeletions = new Map((accounts.data ?? []).map((a) => [a.user_id as string, a.purge_after as string]));
       return {
         id,
-        me: { displayName: me.display_name, handwriting: me.handwriting, timezone: me.timezone, signaturePath: me.signature_path ?? null },
+        me: { displayName: me.display_name, handwriting: me.handwriting, timezone: me.timezone, signaturePath: me.signature_path ?? null, shareReads: me.share_reads ?? true },
         deletesAt: accountDeletions.get(id) ?? null,
         spaces: summarizeSpaces(id, {
           members: (members.data ?? []).map((m) => ({ spaceId: m.space_id as string, userId: m.user_id as string })),
@@ -197,6 +199,29 @@ export class SupabaseRepo implements Repo {
     return space ? { spaceId: space.id, partnerName: space.partner?.displayName ?? null } : null;
   }
 
+  /**
+   * Cuándo abrió la otra persona las noticas que escribió quien mira. Pasa por
+   * note_read_status(): note_reads sigue siendo ilegible para el remitente y la
+   * base decide si esa lectura se comparte. Si la llamada falla, la pantalla
+   * sigue sin marcas de lectura (nunca se rompe por esto).
+   */
+  private async readStatus(rows: Row[], meId: string) {
+    const seen = new Map<string, string>();
+    const now = Date.now();
+    const ids = rows
+      .filter((r) => r.author_id === meId && r.status === "sent" && r.delivered_at && new Date(r.delivered_at as string).getTime() <= now)
+      .map((r) => r.id as string);
+    for (let i = 0; i < ids.length; i += READ_STATUS_BATCH) {
+      const { data, error } = await this.sb.rpc("note_read_status", { p_notes: ids.slice(i, i + READ_STATUS_BATCH) });
+      if (error) {
+        console.error("[noticas] read status error", error.code ?? "unknown");
+        break;
+      }
+      for (const r of (data ?? []) as { note_id: string; read_at: string }[]) seen.set(r.note_id, r.read_at);
+    }
+    return seen;
+  }
+
   private async decorate(rows: Row[], meId: string): Promise<NoteSummary[]> {
     const ids = rows.map((r) => r.id as string);
     if (!ids.length) return [];
@@ -206,6 +231,7 @@ export class SupabaseRepo implements Repo {
     ]);
     const readSet = new Set((reads ?? []).map((r) => r.note_id));
     const favSet = new Set((favs ?? []).map((r) => r.note_id));
+    const seenAt = await this.readStatus(rows, meId);
     return rows.map((r) => ({
       id: r.id as string,
       authorId: r.author_id as string,
@@ -228,6 +254,8 @@ export class SupabaseRepo implements Repo {
       archived: Boolean(r.author_archived_at),
       parentNoteId: (r.parent_note_id as string) ?? null,
       isRead: r.author_id === meId || readSet.has(r.id),
+      editedAt: (r.edited_at as string) ?? null,
+      readAt: seenAt.get(r.id as string) ?? null,
       isFavorite: favSet.has(r.id),
       reaction: ((r.note_reactions as { reaction_type: ReactionKind }[] | null)?.[0]?.reaction_type) ?? null,
       hasAttachments: ((r.note_attachments as unknown[] | null)?.length ?? 0) > 0,
@@ -364,6 +392,19 @@ export class SupabaseRepo implements Repo {
       }
     }
     return { id: id!, deliveredAt };
+  }
+
+  async editNote(input: NoteEditInput) {
+    const v = await this.requireSpace(input.spaceId);
+    // Solo el texto y la canción, y solo de una notica propia que ya llegó:
+    // lo demás de una notica entregada no cambia. La base lo exige también y
+    // es quien pone `edited_at`.
+    const { data, error } = await this.sb.from("notes").update({ content: input.content, music_url: input.musicUrl })
+      .eq("id", input.id).eq("space_id", v.spaceId).eq("author_id", v.me.id).eq("status", "sent")
+      .lte("delivered_at", new Date().toISOString()).select("edited_at").maybeSingle();
+    if (error) fail(error, "No pudimos guardar los cambios. Tu texto sigue aquí, inténtalo nuevamente.");
+    if (!data) throw new RepoError("not found", "Esa notica no es tuya, todavía no llega o ya no existe.");
+    return { editedAt: (data.edited_at as string) ?? null };
   }
 
   async deleteNote(id: string) {
@@ -536,6 +577,13 @@ export class SupabaseRepo implements Repo {
     const v = await this.requireViewer();
     const { error } = await this.sb.from("profiles").update({ display_name: p.displayName, handwriting: p.handwriting }).eq("id", v.me.id);
     if (error) fail(error);
+  }
+
+  async setShareReads(share: boolean) {
+    const v = await this.requireViewer();
+    const { error } = await this.sb.from("profiles").update({ share_reads: share }).eq("id", v.me.id);
+    if (error) fail(error);
+    this.sessionCache = null;
   }
 
   async setSignature(path: string | null) {

@@ -47,6 +47,14 @@ const optionalText = (max: number) =>
     .optional()
     .transform((v) => v ?? null);
 
+const musicUrlSchema = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .transform((v) => (v ? v : null))
+  .refine((v) => v === null || isMusicUrl(v), "Ese enlace no parece de Spotify, Apple Music, YouTube, Deezer o SoundCloud.");
+
 export const noteInputSchema = z
   .object({
     spaceId: z.uuid(),
@@ -59,13 +67,7 @@ export const noteInputSchema = z
     signed: z.boolean().default(true),
     kind: z.enum(NOTE_KINDS),
     envelopeTitle: optionalText(80),
-    musicUrl: z
-      .string()
-      .trim()
-      .optional()
-      .nullable()
-      .transform((v) => (v ? v : null))
-      .refine((v) => v === null || isMusicUrl(v), "Ese enlace no parece de Spotify, Apple Music, YouTube, Deezer o SoundCloud."),
+    musicUrl: musicUrlSchema,
     scheduledAt: z.iso.datetime({ offset: true }).nullable().optional().transform((v) => v ?? null),
     parentNoteId: z.uuid().nullable().optional().transform((v) => v ?? null),
     send: z.boolean(),
@@ -77,6 +79,20 @@ export const noteInputSchema = z
     if (v.scheduledAt && new Date(v.scheduledAt).getTime() > Date.now() + 366 * 24 * 3600e3)
       ctx.addIssue({ code: "custom", message: "Elige una fecha dentro del próximo año.", path: ["scheduledAt"] });
   });
+
+/**
+ * Editar una notica ya entregada: solo el texto y la canción, con los mismos
+ * límites que al crearla. Una notica enviada no puede quedar vacía.
+ */
+export const noteEditSchema = z.object({
+  spaceId: z.uuid(),
+  id: z.uuid(),
+  content: z
+    .string()
+    .transform(cleanText)
+    .pipe(z.string().min(1, "Escribe algo antes de guardar.").max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
+  musicUrl: musicUrlSchema,
+});
 
 export const reactionSchema = z.enum(REACTIONS).nullable();
 

@@ -189,8 +189,9 @@ end $$;
 create trigger notes_before_write before insert or update on public.notes
   for each row execute function public.notes_before_write();
 
--- Lectura privada: solo para quien recibe. El remitente NO puede ver
--- si su nota fue abierta (no hay confirmaciones de lectura).
+-- Lectura privada: solo para quien recibe. El remitente no puede consultar
+-- la tabla. (Desde 20261215000000 puede ver un visto discreto, únicamente a
+-- través de note_read_status() y si las dos personas lo permiten.)
 create table public.note_reads (
   note_id uuid not null references public.notes (id) on delete cascade,
   user_id uuid not null references public.profiles (id) on delete cascade,

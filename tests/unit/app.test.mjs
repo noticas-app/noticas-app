@@ -51,6 +51,8 @@ const { notifyOnce, notifyUser } = await import('../../lib/push.ts');
 const { runPurge } = await import('../../lib/purge.ts');
 const { isPushEndpoint } = await import('../../lib/push-endpoint.ts');
 const { authorizedCron } = await import('../../lib/cron-auth.ts');
+const { noteEditSchema, noteInputSchema } = await import('../../lib/validation.ts');
+const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
 function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () => false } = {}) {
@@ -332,4 +334,144 @@ test('cron: sin CRON_SECRET no pasa nadie', () => {
   assert.equal(authorizedCron(req()), false);
   assert.equal(authorizedCron(req('Bearer otro')), false);
   assert.equal(authorizedCron(req('Bearer secreto')), true);
+});
+
+// ---------------------------------------------------------------- Editar y vistos
+
+const U = '00000000-0000-4000-8000-0000000000aa';
+const edit = (extra = {}) => ({ spaceId: U, id: U, content: 'Texto nuevo', musicUrl: null, ...extra });
+
+test('editar: valida el texto y la canción con los mismos límites que al crear', () => {
+  const ok = noteEditSchema.parse(edit({ content: '  Hola\u0007 mundo  ', musicUrl: '  https://open.spotify.com/track/1 ' }));
+  assert.equal(ok.content, 'Hola mundo');
+  assert.equal(ok.musicUrl, 'https://open.spotify.com/track/1');
+  assert.equal(noteEditSchema.parse(edit({ musicUrl: '' })).musicUrl, null, 'quitar la canción es válido');
+  assert.equal(noteEditSchema.parse(edit({ musicUrl: undefined })).musicUrl, null);
+  assert.equal(noteEditSchema.parse(edit({ content: 'x'.repeat(4000) })).content.length, 4000);
+  assert.throws(() => noteEditSchema.parse(edit({ content: 'x'.repeat(4001) })), /muy larga/);
+  assert.throws(() => noteEditSchema.parse(edit({ content: '   \n ' })), /Escribe algo/);
+  for (const url of ['http://open.spotify.com/x', 'https://ejemplo.test/cancion', 'javascript:alert(1)', 'no es un enlace']) {
+    assert.throws(() => noteEditSchema.parse(edit({ musicUrl: url })), /no parece de Spotify/, url);
+  }
+  assert.throws(() => noteEditSchema.parse(edit({ id: 'no-uuid' })));
+  assert.throws(() => noteEditSchema.parse(edit({ spaceId: undefined })));
+  // Nada más pasa por aquí: lo demás de la notica no es editable.
+  assert.deepEqual(Object.keys(noteEditSchema.parse({ ...edit(), paperColor: 'rosa', ink: 'azul', scheduledAt: '2030-01-01T00:00:00Z' })).sort(), ['content', 'id', 'musicUrl', 'spaceId']);
+  // Y crear sigue aceptando la misma canción.
+  assert.equal(noteInputSchema.safeParse({ spaceId: U, content: 'x', paperColor: 'rosa', paperStyle: 'carta', kind: 'notica', musicUrl: 'https://youtu.be/abc', send: true }).success, true);
+});
+
+test('repo: editar solo toca el texto y la canción de una notica propia, entregada, del espacio activo', async () => {
+  const client = world();
+  const repo = await SupabaseRepo.create();
+  const out = await repo.editNote({ spaceId: B, id: 'nota-b', content: 'Corregida', musicUrl: 'https://youtu.be/abc' });
+  assert.deepEqual(out, { editedAt: null }, 'la fecha la pone la base: aquí el cliente falso no la calcula');
+  const q = client.log.find((x) => x.table === 'notes' && x.op === 'update');
+  assert.deepEqual(q.payload, { content: 'Corregida', music_url: 'https://youtu.be/abc' }, 'ninguna otra columna');
+  for (const [column, value] of [['id', 'nota-b'], ['space_id', B], ['author_id', ME], ['status', 'sent']]) {
+    assert.ok(q.filters.some(([op, c, v]) => op === 'eq' && c === column && v === value), column);
+  }
+  assert.ok(q.filters.some(([op, c]) => op === 'lte' && c === 'delivered_at'), 'solo si ya llegó');
+  assert.equal(client.tables.notes.find((n) => n.id === 'nota-b').content, 'Corregida');
+});
+
+test('repo: editar no alcanza lo ajeno, lo de otro espacio, lo que no llegó ni lo de otra sesión', async () => {
+  const client = world();
+  client.tables.notes.push(
+    mine({ id: 'de-otra-persona', space_id: B, author_id: 'bea', delivered_at: '2020-01-01T00:00:00Z' }),
+    mine({ id: 'programada', space_id: B, delivered_at: '2999-01-01T00:00:00Z' }),
+  );
+  const repo = await SupabaseRepo.create();
+  const before = JSON.stringify(client.tables.notes);
+  for (const id of ['nota-a', 'de-otra-persona', 'programada', 'no-existe']) {
+    await assert.rejects(repo.editNote({ spaceId: B, id, content: 'x', musicUrl: null }), /not found/, id);
+  }
+  await assert.rejects(repo.editNote({ spaceId: A, id: 'nota-a', content: 'x', musicUrl: null }), (e) => e.userMessage === STALE_SPACE);
+  assert.equal(JSON.stringify(client.tables.notes), before, 'no cambió nada');
+});
+
+test('repo: en pausa no se edita', async () => {
+  const client = world({ pauses: [{ space_id: B, user_id: 'bea' }] });
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.editNote({ spaceId: B, id: 'nota-b', content: 'x', musicUrl: null }), (e) => e.userMessage === PAUSED_SPACE);
+  assert.deepEqual(writes(client), []);
+});
+
+test('repo: el error de la base al editar llega con su mensaje, sin contenido', async () => {
+  const client = world();
+  const from = client.from;
+  const failing = new Proxy({}, {
+    get: (_, p) => (p === 'then'
+      ? (res) => res({ data: null, error: { code: 'P0001', message: 'Una notica ya entregada solo permite cambiar su texto y su canción.' } })
+      : () => failing),
+  });
+  client.from = (table) => (table === 'notes' && client.log.some((q) => q.table === 'profiles') ? failing : from(table));
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.editNote({ spaceId: B, id: 'nota-b', content: 'x', musicUrl: null }), (e) => /solo permite cambiar su texto/.test(e.userMessage));
+});
+
+test('repo: los vistos pasan solo por note_read_status, con lo escrito por mí y ya entregado', async () => {
+  const client = world();
+  client.tables.notes.push(
+    mine({ id: 'recibida', space_id: B, author_id: 'bea', recipient_id: ME, delivered_at: '2020-01-01T00:00:00Z' }),
+    mine({ id: 'abierta', space_id: B, delivered_at: '2020-01-02T00:00:00Z' }),
+    mine({ id: 'programada', space_id: B, delivered_at: '2999-01-01T00:00:00Z' }),
+  );
+  globalThis.fake.client = Object.assign(client, {
+    rpc: async (name, args) => {
+      client.log.push({ table: 'rpc:' + name, op: 'rpc', payload: args, filters: [] });
+      return { data: name === 'note_read_status' ? [{ note_id: 'abierta', read_at: '2020-01-03T10:00:00Z' }] : [], error: null };
+    },
+  });
+  const repo = await SupabaseRepo.create();
+  const sent = await repo.listSent();
+  const asked = client.log.filter((q) => q.table === 'rpc:note_read_status').flatMap((q) => q.payload.p_notes);
+  assert.deepEqual(asked.sort(), ['abierta', 'nota-b'], 'ni lo recibido ni lo programado');
+  assert.equal(client.log.some((q) => q.table === 'note_reads' && q.op !== 'select'), false);
+  assert.equal(sent.find((n) => n.id === 'abierta').readAt, '2020-01-03T10:00:00Z');
+  assert.equal(sent.find((n) => n.id === 'nota-b').readAt, null);
+  assert.equal(sent.find((n) => n.id === 'programada').readAt, null);
+  const received = await repo.listReceived();
+  assert.equal(received.find((n) => n.id === 'recibida').readAt, null, 'lo escrito por la otra persona nunca trae lectura');
+});
+
+test('repo: si note_read_status falla, la pantalla sigue sin vistos', async () => {
+  const client = world();
+  globalThis.fake.client = Object.assign(client, { rpc: async () => ({ data: null, error: { code: '42883', message: 'no existe' } }) });
+  const repo = await SupabaseRepo.create();
+  const sent = await repo.listSent();
+  assert.ok(sent.length > 0 && sent.every((n) => n.readAt === null));
+});
+
+test('repo: compartir lecturas cambia solo el perfil propio', async () => {
+  const client = world();
+  const repo = await SupabaseRepo.create();
+  assert.equal((await repo.getViewer()).me.shareReads, true, 'por defecto se comparte');
+  await repo.setShareReads(false);
+  const q = client.log.find((x) => x.table === 'profiles' && x.op === 'update');
+  assert.deepEqual(q.payload, { share_reads: false });
+  assert.ok(q.filters.some(([op, c, v]) => op === 'eq' && c === 'id' && v === ME));
+});
+
+test('vistos: enviada o vista según lo entregado y lo abierto', () => {
+  const base = { authorId: ME, status: 'sent', deliveredAt: '2020-01-01T00:00:00Z', readAt: null };
+  assert.deepEqual(readReceipt(base, ME), { state: 'sent' });
+  assert.deepEqual(readReceipt({ ...base, readAt: '2020-01-02T20:20:00Z' }, ME), { state: 'seen', at: '2020-01-02T20:20:00Z' });
+  assert.equal(readReceipt(base, 'otra'), null, 'solo en lo que escribió quien mira');
+  assert.equal(readReceipt({ ...base, status: 'draft', deliveredAt: null }, ME), null, 'un borrador no se envió');
+  assert.equal(readReceipt({ ...base, deliveredAt: '2999-01-01T00:00:00Z' }, ME), null, 'una programada todavía no llegó');
+  assert.equal(readReceipt({ ...base, readAt: '2020-01-02T20:20:00Z', deliveredAt: '2999-01-01T00:00:00Z' }, ME), null);
+});
+
+test('vistos: textos en español de Colombia', () => {
+  assert.equal(receiptLabel({ state: 'sent' }), 'Enviada');
+  // Con un «ahora» fijo: el año solo aparece si no es el actual, así que no
+  // dependen del reloj real.
+  const now = new Date('2026-12-20T12:00:00Z');
+  assert.equal(receiptLabel({ state: 'seen', at: '2026-12-11T20:20:00Z' }, now), 'Vista el 11 dic, 3:20 p. m.');
+  assert.equal(editedLabel('2026-12-11T20:20:00Z', now), 'Editada el 11 dic, 3:20 p. m.');
+  assert.equal(receiptLabel({ state: 'seen', at: '2019-03-02T15:05:00Z' }, now), 'Vista el 2 mar 2019, 10:05 a. m.');
+  assert.equal(receiptLabel({ state: 'seen', at: '2025-12-31T23:59:00Z' }, new Date('2026-01-01T15:00:00Z')), 'Vista el 31 dic 2025, 6:59 p. m.');
+  // El mes abreviado puede tener 3 o 4 letras según el ICU («sep» / «sept»).
+  assert.match(receiptLabel({ state: 'seen', at: '2026-09-05T20:20:00Z' }, now), /^Vista el 5 [a-zñ]{3,4}, 3:20 p\. m\.$/);
 });

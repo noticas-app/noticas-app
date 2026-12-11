@@ -38,7 +38,6 @@ export type EditorInitial = {
   scheduledAt: string | null;
   parentNoteId: string | null;
   status: "draft" | "sent";
-  delivered: boolean;
 };
 
 type Draft = {
@@ -161,7 +160,6 @@ export function NoteEditor({
     return presetToIso(d.preset);
   }, [d.preset, d.date, d.time]);
   const musicInvalid = d.musicUrl.trim() !== "" && !isMusicUrl(d.musicUrl.trim());
-  const canSchedule = !initial?.delivered;
 
   function submit(send: boolean) {
     setError(null);
@@ -184,7 +182,7 @@ export function NoteEditor({
       kind: d.kind,
       envelopeTitle: d.kind === "abre_cuando" ? d.envelopeTitle : null,
       musicUrl: d.musicUrl.trim() || null,
-      scheduledAt: canSchedule ? scheduledIso : null,
+      scheduledAt: scheduledIso,
       parentNoteId: parent?.id ?? initial?.parentNoteId ?? null,
       send,
     }));
@@ -504,32 +502,30 @@ export function NoteEditor({
           )}
         </fieldset>
 
-        {canSchedule && (
-          <fieldset>
-            <legend className="mb-2.5 text-[0.95rem] font-medium">¿Cuándo le llega?</legend>
-            <div className="flex flex-wrap gap-2">
-              {(["ahora", "despiertes", "manana", "termine_dia"] as const).map((p) => (
-                <Chip key={p} active={d.preset === p} onClick={() => set("preset", p)}>{SCHEDULE_LABEL[p]}</Chip>
-              ))}
-              <Chip active={d.preset === "fecha"} onClick={() => set("preset", "fecha")}>Elegir fecha</Chip>
+        <fieldset>
+          <legend className="mb-2.5 text-[0.95rem] font-medium">¿Cuándo le llega?</legend>
+          <div className="flex flex-wrap gap-2">
+            {(["ahora", "despiertes", "manana", "termine_dia"] as const).map((p) => (
+              <Chip key={p} active={d.preset === p} onClick={() => set("preset", p)}>{SCHEDULE_LABEL[p]}</Chip>
+            ))}
+            <Chip active={d.preset === "fecha"} onClick={() => set("preset", "fecha")}>Elegir fecha</Chip>
+          </div>
+          {d.preset === "fecha" && (
+            <div className="mt-3 flex flex-wrap gap-3">
+              <label className="flex flex-col gap-1 text-[0.85rem] text-ink-soft">
+                Día
+                <input type="date" value={d.date} min={todayInBogota()} onChange={(e) => set("date", e.target.value)}
+                  className="min-h-12 rounded-md border border-line bg-paper px-3 text-[1rem] text-ink" data-testid="schedule-date" />
+              </label>
+              <label className="flex flex-col gap-1 text-[0.85rem] text-ink-soft">
+                Hora
+                <input type="time" value={d.time} onChange={(e) => set("time", e.target.value)}
+                  className="min-h-12 rounded-md border border-line bg-paper px-3 text-[1rem] text-ink" data-testid="schedule-time" />
+              </label>
             </div>
-            {d.preset === "fecha" && (
-              <div className="mt-3 flex flex-wrap gap-3">
-                <label className="flex flex-col gap-1 text-[0.85rem] text-ink-soft">
-                  Día
-                  <input type="date" value={d.date} min={todayInBogota()} onChange={(e) => set("date", e.target.value)}
-                    className="min-h-12 rounded-md border border-line bg-paper px-3 text-[1rem] text-ink" data-testid="schedule-date" />
-                </label>
-                <label className="flex flex-col gap-1 text-[0.85rem] text-ink-soft">
-                  Hora
-                  <input type="time" value={d.time} onChange={(e) => set("time", e.target.value)}
-                    className="min-h-12 rounded-md border border-line bg-paper px-3 text-[1rem] text-ink" data-testid="schedule-time" />
-                </label>
-              </div>
-            )}
-            {scheduledIso && <p className="mt-2 text-[0.85rem] text-ink-soft">Le llegará {formatWhen(scheduledIso)} (hora de Colombia). Hasta entonces verá un sobre cerrado.</p>}
-          </fieldset>
-        )}
+          )}
+          {scheduledIso && <p className="mt-2 text-[0.85rem] text-ink-soft">Le llegará {formatWhen(scheduledIso)} (hora de Colombia). Hasta entonces verá un sobre cerrado.</p>}
+        </fieldset>
       </div>
 
       {error && <p role="alert" className="rounded-md bg-rosa/60 px-4 py-3 text-[0.95rem]" data-testid="editor-error">{error}</p>}

@@ -36,6 +36,17 @@ export function formatWhen(iso: string, now: Date = new Date()) {
   return bogotaParts(d).y === bogotaParts(now).y ? dateFmt.format(d) : dateYearFmt.format(d);
 }
 
+const dayNumFmt = new Intl.DateTimeFormat("es-CO", { timeZone: TZ, day: "numeric" });
+const monthShortFmt = new Intl.DateTimeFormat("es-CO", { timeZone: TZ, month: "short" });
+
+/** «11 dic, 3:20 p. m.» (con el año si no es el actual), para textos de ayuda y títulos. */
+export function formatStamp(iso: string, now: Date = new Date()) {
+  const d = new Date(iso);
+  const month = monthShortFmt.format(d).replace(".", "");
+  const year = bogotaParts(d).y === bogotaParts(now).y ? "" : ` ${bogotaParts(d).y}`;
+  return `${dayNumFmt.format(d)} ${month}${year}, ${formatTime(iso)}`;
+}
+
 export function formatLongDate(iso: string) {
   return dateYearFmt.format(new Date(iso));
 }

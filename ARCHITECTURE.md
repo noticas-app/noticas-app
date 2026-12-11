@@ -66,7 +66,8 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | Trigger de capacidad (máx. 2) con `FOR UPDATE` | Evita carreras al unirse. |
 | `notes.delivered_at` lo calcula un trigger | El cliente no puede adelantar una entrega. Si `scheduled_at` es futuro, la nota queda sellada hasta entonces. |
 | `notes.paper_style`, `envelope_title`, `music_url`, `author_archived_at`, `notified_at` | Estilo de papel, sobres «Abre cuando…», canción, archivo personal y control de avisos. |
-| Tabla `note_reads` (no en el brief) | Distinguir nuevas de abiertas **solo para quien recibe**. El remitente no puede leerla: no hay confirmaciones de lectura. |
+| Tabla `note_reads` (no en el brief) | Distinguir nuevas de abiertas para quien recibe. El remitente no puede leerla; solo ve un visto discreto a través de `note_read_status()` y únicamente si las dos personas lo permiten (`profiles.share_reads`). |
+| `notes.edited_at` | La pone el trigger cuando cambia el texto o la canción de una notica ya entregada; el cliente no puede escribirla. |
 | `note_reactions` única por (nota, persona) | Una reacción por persona, cambiable. Solo quien recibe reacciona. Sin contadores. |
 | Tabla `nudges` («Pensé en ti») | Límite de uno cada 10 min; sin estadísticas en la interfaz. |
 | `memories` con `note_id`, `anecdote`, `song_url`, `photo_path` | Un recuerdo puede nacer de una notica. |

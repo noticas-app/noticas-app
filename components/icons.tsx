@@ -57,6 +57,13 @@ export const IconClock = ({ size, ...p }: P) => (
 export const IconEye = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M2.8 12c2.4-4 5.5-6 9.2-6s6.8 2 9.2 6c-2.4 4-5.5 6-9.2 6s-6.8-2-9.2-6z" /><circle cx="12" cy="12" r="2.6" /></svg>
 );
+// Marcas de «enviada» (un visto) y «vista» (dos), pequeñas y de trazo fino.
+export const IconSent = ({ size, ...p }: P) => (
+  <svg {...base(size)} strokeWidth={2} {...p}><path d="M5.2 12.8l4.4 4.2L18.8 7.4" /></svg>
+);
+export const IconSeen = ({ size, ...p }: P) => (
+  <svg {...base(size)} strokeWidth={2} {...p}><path d="M2.6 12.8l4.2 4.2 8.2-8.6" /><path d="M11.4 15.6l1.2 1.4 8.8-9.2" /></svg>
+);
 export const IconSpark = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M12 4.2c.5 3.9 2.6 6.4 6.6 7.4-4 1-6.1 3.5-6.6 7.4-.5-3.9-2.6-6.4-6.6-7.4 4-1 6.1-3.5 6.6-7.4z" /></svg>
 );

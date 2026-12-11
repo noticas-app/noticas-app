@@ -22,7 +22,7 @@ Las 5 omitidas son combinaciones proyecto/tamaño que no aplican (por ejemplo, l
 
 `supabase/tests/rls.test.mjs` crea una base nueva, aplica `supabase/local-shim` y la migración, y prueba como cada usuario (Iván, Laura, alguien con cuenta pero sin espacio y alguien de otro espacio) con los roles `authenticated`, `anon` y `service_role`.
 
-Cubre: aislamiento entre espacios; `anon` sin acceso; tercer miembro rechazado; una persona no puede unirse a dos espacios; el autor edita y el destinatario no; no se puede cambiar autor, espacio ni destinatario después de enviar; **nota programada invisible para el destinatario antes de su hora (tabla, adjuntos en Storage y exportación)**; no se puede adelantar `delivered_at`; `sealed_notes()` sin contenido; lecturas, favoritos y suscripciones privadas (sin confirmaciones de lectura); solo el destinatario reacciona; límite de notas; límite de «Pensé en ti»; el service role puede marcar avisos.
+Cubre: aislamiento entre espacios; `anon` sin acceso; tercer miembro rechazado; una persona no puede unirse a dos espacios; el autor edita y el destinatario no; no se puede cambiar autor, espacio ni destinatario después de enviar; **nota programada invisible para el destinatario antes de su hora (tabla, adjuntos en Storage y exportación)**; no se puede adelantar `delivered_at`; `sealed_notes()` sin contenido; lecturas, favoritos y suscripciones privadas (la lectura solo llega al remitente por `note_read_status()`, con el permiso de las dos personas; ver `supabase/tests/rls.test.mjs`); solo el destinatario reacciona; límite de notas; límite de «Pensé en ti»; el service role puede marcar avisos.
 
 ## Escenarios del brief (Playwright, Chromium 390×844)
 

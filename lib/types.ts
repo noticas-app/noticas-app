@@ -78,7 +78,7 @@ export type SpaceSummary = {
 export type Account = { id: string; deletesAt: string | null; hidden: SpaceSummary[] };
 
 export type Viewer = {
-  me: Person & { handwriting: boolean; timezone: string; signaturePath: string | null };
+  me: Person & { handwriting: boolean; timezone: string; signaturePath: string | null; shareReads: boolean };
   /** Pareja del espacio activo. */
   partner: Person | null;
   /** Espacio activo: toda lectura y escritura se acota a él. */
@@ -122,6 +122,18 @@ export type NoteSummary = {
   archived: boolean;
   parentNoteId: string | null;
   isRead: boolean;
+  /**
+   * Cuándo se cambió el texto o la canción de una notica ya entregada (lo pone
+   * la base). Lo ven las dos personas.
+   */
+  editedAt: string | null;
+  /**
+   * Cuándo la abrió la otra persona. Solo se llena en noticas que escribió quien
+   * mira, y solo si las dos comparten sus lecturas y la lectura se hizo
+   * compartiendo; null puede ser «sin abrir» o «no lo comparte» (aunque la otra
+   * persona podría notar que el interruptor está apagado).
+   */
+  readAt: string | null;
   isFavorite: boolean;
   reaction: ReactionKind | null; // la reacción de quien recibe
   hasAttachments: boolean;
@@ -188,6 +200,14 @@ export type NoteInput = {
   scheduledAt: string | null;
   parentNoteId: string | null;
   send: boolean;
+};
+
+/** Cambio de una notica ya entregada: solo el texto y la canción. */
+export type NoteEditInput = {
+  spaceId: string;
+  id: string;
+  content: string;
+  musicUrl: string | null;
 };
 
 export type UploadFile = { bytes: Uint8Array; mime: "image/jpeg" | "image/png" | "image/webp"; kind: "photo" | "drawing" };

@@ -9,7 +9,8 @@
 | 3 | Varios espacios por persona, de dos miembros cada uno (`spaces.kind = 'pareja'`) | La RLS comprueba la membresía fila por fila; la columna `kind` deja sitio para grupos más adelante. |
 | 4 | `delivered_at` calculado por trigger + RLS por hora | La regla «no leer antes de tiempo» vive en la base, no en la interfaz. |
 | 5 | Sobres sellados vía `sealed_notes()` | El destinatario sabe que algo viene, sin ver ni un byte del contenido. |
-| 6 | Sin confirmaciones de lectura (`note_reads` privada) | El brief prohíbe vigilancia; leer no crea obligación de responder. |
+| 6 | Visto discreto, no confirmación de lectura: `note_reads` sigue privada y el remitente solo consulta `note_read_status()`; hay que compartir para ver y para ser visto (`profiles.share_reads`) | Antes no había nada. Se cambió a petición del producto: saber que llegó y se abrió tranquiliza, pero sin «en línea», sin conteos y apagable. Quien lo apaga ni ve ni es visto. Cada lectura guarda si se compartía en ese momento (`note_reads.shared`, fijado por la base): encender el interruptor después no destapa lo leído mientras estaba apagado. La otra persona puede leer `share_reads` en el perfil, así que puede notar que está apagado; lo que se garantiza es que no ve cuándo lees. |
+| 26 | Una notica entregada solo cambia de texto y canción; la marca «editada» la pone la base | Lo que ya leyó la otra persona no cambia de papel ni de estilo; lo que sí cambia, se nota. |
 | 7 | Reacción única y cambiable, sin contadores | Una reacción es un gesto, no una métrica. |
 | 8 | «Pensé en ti» apagado por defecto y limitado a 1 cada 10 min | Opt-in según el brief; evita que se vuelva insistente. |
 | 9 | Letra manuscrita solo en notas ≤320 caracteres y desactivable | Kalam es bonita pero cansa en textos largos. |

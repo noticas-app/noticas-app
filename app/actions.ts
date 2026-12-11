@@ -11,7 +11,7 @@ import { isPushEndpoint } from "@/lib/push-endpoint";
 import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { cleanSignaturePath, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
+import { cleanSignaturePath, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
 import type { Invitation, UploadFile } from "@/lib/types";
 
@@ -59,6 +59,14 @@ export async function saveNoteAction(formData: FormData): Promise<ActionResult<{
     const { id, deliveredAt } = await repo.saveNote(input, files);
     return { id, scheduled: Boolean(deliveredAt && new Date(deliveredAt) > new Date()) };
   }, "No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.");
+}
+
+/** Editar el texto y la canción de una notica propia que ya llegó. */
+export async function editNoteAction(input: unknown): Promise<ActionResult<{ editedAt: string | null }>> {
+  return run(async () => {
+    const parsed = noteEditSchema.parse(input);
+    return (await getRepo()).editNote(parsed);
+  }, "No pudimos guardar los cambios. Tu texto sigue aquí, inténtalo nuevamente.");
 }
 
 export async function deleteNoteAction(id: string) {
@@ -178,6 +186,11 @@ export async function updateProfileAction(displayName: string, handwriting: bool
     await (await getRepo()).updateProfile({ displayName: displayNameSchema.parse(displayName), handwriting: Boolean(handwriting) });
     return {};
   });
+}
+
+/** Si la otra persona ve cuándo lees sus noticas (y tú cuándo lee las tuyas). */
+export async function setShareReadsAction(share: boolean) {
+  return run(async () => { await (await getRepo()).setShareReads(Boolean(share)); return {}; });
 }
 
 const pushSchema = z.object({

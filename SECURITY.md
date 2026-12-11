@@ -5,7 +5,7 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 ## Lo que la app NO hace
 
 - **No hay cifrado de extremo a extremo.** Las notas se guardan cifradas en reposo por Supabase y viajan por HTTPS, pero el proveedor (y quien administre el proyecto con la clave `service_role`) técnicamente podría leerlas. No se afirma lo contrario en ningún texto de la app.
-- No registra ubicación, actividad en línea, «última vez», confirmaciones de lectura, contadores de reacciones ni métricas de comportamiento.
+- No registra ubicación, actividad en línea, «última vez», contadores de reacciones ni métricas de comportamiento. Lo único parecido es un visto discreto: quien escribe una notica puede ver si la otra persona la abrió y cuándo, siempre que **las dos** lo permitan (Perfil → «Que vean cuando leo sus noticas», activado por defecto). No hay «en línea», ni «escribiendo», ni conteo de veces.
 - No usa analítica ni reporte de errores de terceros. Los logs del servidor nunca incluyen el contenido de las notas, solo códigos de error.
 - No importa historial de WhatsApp. Los datos de prueba son frases neutras inventadas.
 
@@ -38,7 +38,9 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 - Notas: el autor ve las suyas; el destinatario solo ve notas **enviadas** cuyo `delivered_at` ya pasó.
 - `delivered_at` lo calcula un trigger; no hay permiso de UPDATE sobre esa columna, ni sobre `author_id`, `space_id` o `notified_at`.
 - El trigger impide cambiar el autor, el espacio o el destinatario después de enviar, volver a borrador, y escribir a alguien de otro espacio.
-- Lecturas (`note_reads`) y favoritos: privados de cada persona. El autor no sabe si su nota fue leída o guardada.
+- Favoritos: privados de cada persona. El autor no sabe si su nota fue guardada.
+- Lecturas (`note_reads`): la tabla sigue siendo privada de quien lee; el remitente no puede consultarla. Lo único que se abre es la función `SECURITY DEFINER` `note_read_status(uuid[])`, que solo contesta sobre noticas **escritas por quien llama**, ya entregadas, solo con la lectura de la otra persona, y solo si las dos tienen `profiles.share_reads` activado (apagarlo es de dos vías: quien no comparte tampoco ve). Cada lectura guarda en `note_reads.shared` lo que valía el interruptor **en el momento de leer** (lo fija un trigger, junto con `read_at`; el cliente no puede falsearlos ni cambiarlos): volver a encenderlo no destapa lo que se leyó mientras estaba apagado. Límite conocido: `profiles_select` deja que quien comparte espacio lea el perfil de la otra persona, así que puede **notar que el interruptor está apagado**. Lo que se garantiza es que no ve **cuándo** lees, no que no sepa que lo apagaste. `anon` no puede ejecutarla.
+- Editar: quien escribió una notica puede cambiar su texto y su canción después de entregada; el trigger rechaza cambiar cualquier otra columna de una notica entregada. `edited_at` solo lo pone la base (el cliente no tiene permiso de UPDATE sobre esa columna) y la otra persona ve una marca «editada». En un espacio en pausa no se edita (`guard_paused_space`).
 - Reacciones: solo el destinatario, una por nota.
 - Recuerdos y planes: los dos miembros del espacio.
 - Exportación (`export_my_data`) con `security invoker`: obedece la RLS.
@@ -47,7 +49,7 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 - Vales: los ven quien regala y quien recibe. Solo quien recibe puede cambiar `status` (y solo esa columna), una vez. Quien regala puede retirarlo mientras no se haya usado. Límite de 20 por hora.
 - Unirse: el formulario envía el código que se estaba mostrando y el servidor lo vuelve a validar; abrir otro enlace en otra pestaña no cambia a qué espacio se entra.
 
-**Verificado:** 63 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; no hay confirmaciones de lectura; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 14 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron).
+**Verificado:** 73 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; `note_reads` ilegible para el cliente y el visto solo por `note_read_status` (solo la autora, solo si ambas personas lo comparten, y la hora y el permiso de cada lectura los fija la base al leer); edición de una notica entregada limitada a texto y canción, con `edited_at` fijado por el servidor y bloqueada en pausa; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 24 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron).
 
 ## Pausa y borrado
 

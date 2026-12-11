@@ -18,6 +18,9 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
     // De otro espacio: la pantalla de la notica ofrece cambiar antes de editar.
     if (!note && (await repo.locateNote(editId))) redirect(`/notica/${editId}`);
     if (!note || note.authorId !== viewer.me.id) notFound();
+    // Una notica que ya llegó solo cambia de texto y de canción, y eso se hace
+    // desde la propia notica (la base no deja tocar el papel ni lo demás).
+    if (note.status === "sent" && note.deliveredAt && new Date(note.deliveredAt) <= new Date()) redirect(`/notica/${note.id}`);
     initial = {
       id: note.id,
       content: note.content,
@@ -32,7 +35,6 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
       scheduledAt: note.status === "draft" || (note.deliveredAt && new Date(note.deliveredAt) > new Date()) ? note.scheduledAt : null,
       parentNoteId: note.parentNoteId,
       status: note.status,
-      delivered: note.status === "sent" && !!note.deliveredAt && new Date(note.deliveredAt) <= new Date(),
     };
   } else if (sp.responder) {
     const p = await repo.getNote(sp.responder);
@@ -42,7 +44,7 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
   } else if (sp.tipo === "abre_cuando" || sp.tipo === "del_dia") {
     initial = {
       id: null, content: "", paperColor: sp.tipo === "abre_cuando" ? "lavanda" : "rosa", paperStyle: sp.tipo === "abre_cuando" ? "carta" : "postit", ink: "grafito", stamp: "ninguna", signed: true, kind: sp.tipo,
-      envelopeTitle: null, musicUrl: null, scheduledAt: null, parentNoteId: null, status: "draft", delivered: false,
+      envelopeTitle: null, musicUrl: null, scheduledAt: null, parentNoteId: null, status: "draft",
     };
   }
 

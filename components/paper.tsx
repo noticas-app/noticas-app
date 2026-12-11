@@ -2,7 +2,9 @@ import { ViewTransition } from "react";
 import Link from "next/link";
 import type { NoteSummary, PaperColor, PaperStyle, SealedNote, Stamp, Viewer } from "@/lib/types";
 import { formatWhen } from "@/lib/time";
+import { readReceipt, receiptLabel } from "@/lib/receipts";
 import { LogoMark } from "./Logo";
+import { ReadReceipt } from "./ReadReceipt";
 import { PostageStamp, Postmark } from "./illustrations";
 
 function hash(id: string) {
@@ -66,13 +68,15 @@ export function NoteCard({
   const delivered = note.deliveredAt ?? note.createdAt;
   // eslint-disable-next-line react-hooks/purity -- marca de "recién llegada", se recalcula en cada render del servidor
   const fresh = unread && Date.now() - new Date(delivered).getTime() < FRESH_MS;
+  // Solo las que escribió quien mira y ya llegaron (ver lib/receipts.ts).
+  const receipt = readReceipt(note, viewer.me.id);
   const pad = note.paperStyle === "tarjeta" ? "p-6 pt-7" : size === "lg" ? "p-6 pt-7" : "p-5 pt-6";
   return (
     <Link
       href={`/notica/${note.id}`}
       className={`group block rounded-[3px] outline-none ${fresh ? "fresh" : ""}`}
       style={paperVars(note.id, { maxTilt: mural ? 2.6 : 1.6 })}
-      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}`}
+      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}${receipt ? `, ${receiptLabel(receipt).toLowerCase()}` : ""}`}
       data-testid="note-card"
       data-unread={unread || undefined}
       data-style={note.paperStyle}
@@ -97,7 +101,10 @@ export function NoteCard({
           )}
           <footer className="meta mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5 pt-4 text-[0.8125rem]">
             <span className="whitespace-nowrap">{whoLabel(note, viewer)}</span>
-            <span className="whitespace-nowrap tabular-nums">{formatWhen(delivered)}</span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
+              {formatWhen(delivered)}
+              {receipt && <ReadReceipt receipt={receipt} />}
+            </span>
           </footer>
         </article>
       </ViewTransition>

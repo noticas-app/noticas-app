@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getRepo } from "@/lib/data";
+import { readReceipt } from "@/lib/receipts";
 import { formatLongDate, formatTime, formatWhen } from "@/lib/time";
 import { OtherSpaceNotice } from "@/components/OtherSpaceNotice";
 import { prefersHand } from "@/components/paper";
@@ -26,11 +27,16 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
   const partner = viewer.partner?.displayName ?? "la otra persona";
   const when = note.deliveredAt ?? note.createdAt;
   const pending = mine && note.status === "sent" && note.deliveredAt && new Date(note.deliveredAt) > new Date();
+  // Ya llegó a la otra persona: desde aquí solo cambian el texto y la canción.
+  const delivered = note.status === "sent" && !!note.deliveredAt && new Date(note.deliveredAt) <= new Date();
 
   return (
     <NoteReader
       note={note}
       mine={mine}
+      delivered={delivered}
+      spaceId={viewer.spaceId}
+      receipt={mine ? readReceipt(note, viewer.me.id) : null}
       paused={viewer.space.paused}
       hand={prefersHand(viewer, note.content)}
       signerName={mine ? viewer.me.displayName : partner}

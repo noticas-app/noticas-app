@@ -1,5 +1,5 @@
 import type {
-  Account, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Account, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -44,6 +44,11 @@ export interface Repo {
   getNote(id: string): Promise<NoteDetail | null>;
 
   saveNote(input: NoteInput, files: UploadFile[]): Promise<{ id: string; deliveredAt: string | null }>;
+  /**
+   * Cambia el texto y la canción de una notica propia ya entregada. La marca de
+   * «editada» la pone la base; esto devuelve la fecha resultante.
+   */
+  editNote(input: NoteEditInput): Promise<{ editedAt: string | null }>;
   deleteNote(id: string): Promise<void>;
   setArchived(id: string, archived: boolean): Promise<void>;
   markRead(id: string): Promise<void>;
@@ -65,6 +70,11 @@ export interface Repo {
   getPreferences(): Promise<Preferences>;
   updatePreferences(p: Preferences): Promise<void>;
   updateProfile(p: { displayName: string; handwriting: boolean }): Promise<void>;
+  /**
+   * Si la otra persona puede ver cuándo lees sus noticas. Es de dos vías: quien
+   * lo apaga tampoco ve cuándo lee la otra persona las suyas.
+   */
+  setShareReads(share: boolean): Promise<void>;
   /** Firma dibujada (trazo SVG ya validado) o null para quitarla. */
   setSignature(path: string | null): Promise<void>;
 

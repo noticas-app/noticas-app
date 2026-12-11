@@ -732,3 +732,239 @@ test('cuenta borrada: la cascada termina y el espacio no admite a alguien nuevo'
   await assert.rejects(invite(stays, space), /ya no admite/);
   assert.equal((await db.query(`select 1 from public.profiles where id = $1`, [next])).rows.length, 1);
 });
+
+// ---------------------------------------------------------------------
+// Editar una notica entregada y ver si la otra persona la abrió
+// ---------------------------------------------------------------------
+async function pairOfUsers() {
+  const [a, b] = [await newUser(), await newUser()];
+  const space = await createSpace(a);
+  await accept(b, (await invite(a, space)).code);
+  return { a, b, space };
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const readOf = (user, note) => call(user, `insert into public.note_reads (note_id, user_id) values ($1,$2)`, [note, user]);
+const status = (user, ids) => call(user, `select * from public.note_read_status($1::uuid[])`, [ids]);
+const edit = (user, id, set, params = []) => as(user, (c) => c.query(`update public.notes set ${set} where id = $1 returning *`, [id, ...params]), { commit: true });
+
+test('editar: solo el autor cambia el texto y la canción, y la marca la pone la base', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const note = await insertNote(a, space, b, { content: 'Primera versión' });
+  assert.equal(note.edited_at, null);
+
+  const first = (await edit(a, note.id, `content = 'Versión corregida', music_url = 'https://open.spotify.com/track/abc'`)).rows[0];
+  assert.equal(first.content, 'Versión corregida');
+  assert.equal(first.music_url, 'https://open.spotify.com/track/abc');
+  assert.ok(first.edited_at, 'la base fija edited_at');
+  assert.ok(Date.now() - first.edited_at.getTime() < 60e3);
+  // La otra persona la ve editada.
+  assert.ok((await call(b, `select edited_at from public.notes where id = $1`, [note.id]))[0].edited_at);
+
+  // Quien recibe, una persona de fuera y el espacio ajeno no pueden editar.
+  assert.equal((await edit(b, note.id, `content = 'Hackeada'`)).rowCount, 0);
+  assert.equal((await edit(OUTSIDER, note.id, `content = 'Hackeada'`)).rowCount, 0);
+  assert.equal((await db.query(`select content from public.notes where id = $1`, [note.id])).rows[0].content, 'Versión corregida');
+
+  // El cliente no puede escribir ni falsear la marca.
+  await assert.rejects(edit(a, note.id, `edited_at = null`), /permission denied/);
+  await assert.rejects(edit(a, note.id, `edited_at = now() + interval '1 day'`), /permission denied/);
+  const forged = await insertNote(a, space, b, { edited_at: '2000-01-01T00:00:00Z' });
+  assert.equal(forged.edited_at, null, 'al crear, la base ignora lo que mande el cliente');
+
+  // Guardar lo mismo no mueve la marca; cambiar de verdad, sí.
+  const same = (await edit(a, note.id, `content = 'Versión corregida'`)).rows[0];
+  assert.equal(same.edited_at.getTime(), first.edited_at.getTime());
+  await wait(20);
+  const again = (await edit(a, note.id, `content = 'Otra más'`)).rows[0];
+  assert.ok(again.edited_at > first.edited_at);
+  // Quitar la canción también cuenta como editar.
+  assert.ok((await edit(a, note.id, `music_url = null`)).rows[0].edited_at > again.edited_at);
+
+  // Un borrador y una programada (nadie las ha visto) no se marcan.
+  const draft = await insertNote(a, space, b, { status: 'draft', content: 'a medias' });
+  assert.equal((await edit(a, draft.id, `content = 'más a medias'`)).rows[0].edited_at, null);
+  const scheduled = await insertNote(a, space, b, { scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  assert.equal((await edit(a, scheduled.id, `content = 'sorpresa nueva'`)).rows[0].edited_at, null);
+
+  // Respeta los límites de siempre.
+  await assert.rejects(edit(a, note.id, `content = repeat('x', 4001)`), /check constraint|violates/);
+  await assert.rejects(edit(a, note.id, `content = '   '`), /check constraint|violates/);
+  await assert.rejects(edit(a, note.id, `music_url = 'http://inseguro.test/x'`), /check constraint|violates/);
+});
+
+test('editar: una notica entregada no cambia de papel, tinta, tipo ni respuesta; archivar sigue siendo posible', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const parent = await insertNote(b, space, a);
+  const note = await insertNote(a, space, b, { content: 'Tal como llegó', paper_color: 'rosa' });
+  const locked = /solo permite cambiar su texto y su canción/;
+  for (const set of [
+    `paper_color = 'azul'`, `paper_style = 'carta'`, `ink = 'sepia'`, `stamp = 'luna'`, `signed = false`,
+    `note_kind = 'del_dia'`, `envelope_title = 'Cuando quieras'`,
+  ]) await assert.rejects(edit(a, note.id, set), locked, set);
+  await assert.rejects(edit(a, note.id, `parent_note_id = $2`, [parent.id]), locked);
+  await assert.rejects(edit(a, note.id, `content = 'ok', paper_color = 'azul'`), locked, 'ni mezclado con un cambio de texto');
+  const row = (await db.query(`select content, paper_color, edited_at from public.notes where id = $1`, [note.id])).rows[0];
+  assert.deepEqual([row.content, row.paper_color, row.edited_at], ['Tal como llegó', 'rosa', null]);
+
+  // Archivarla no es editarla.
+  const archived = (await edit(a, note.id, `author_archived_at = now()`)).rows[0];
+  assert.ok(archived.author_archived_at);
+  assert.equal(archived.edited_at, null);
+
+  // Antes de llegar, el autor sí puede cambiar todo (es el editor completo).
+  const scheduled = await insertNote(a, space, b, { scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  assert.equal((await edit(a, scheduled.id, `paper_color = 'azul', ink = 'bosque'`)).rows[0].paper_color, 'azul');
+});
+
+test('editar: en un espacio en pausa no se edita; al volver, sí', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const note = await insertNote(a, space, b);
+  await call(b, `select public.pause_space($1)`, [space]);
+  await assert.rejects(edit(a, note.id, `content = 'durante la pausa'`), /en pausa/);
+  await call(b, `select public.resume_space($1)`, [space]);
+  assert.ok((await edit(a, note.id, `content = 'después de la pausa'`)).rows[0].edited_at);
+});
+
+test('lecturas: el remitente ve cuándo abrió la otra persona; nadie más ve nada', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const sent = await insertNote(a, space, b);
+  const unread = await insertNote(a, space, b);
+  const received = await insertNote(b, space, a);
+  assert.deepEqual(await status(a, [sent.id, unread.id]), [], 'todavía sin abrir');
+
+  await readOf(b, sent.id);
+  await readOf(a, received.id);
+  const seen = await status(a, [sent.id, unread.id, received.id]);
+  assert.deepEqual(seen.map((r) => r.note_id), [sent.id], 'solo lo que la otra persona abrió de lo que escribí');
+  assert.ok(Date.now() - seen[0].read_at.getTime() < 60e3);
+
+  // Las lecturas propias no se devuelven: ni las de Iván sobre lo suyo (forzadas desde fuera) ni las que hizo sobre lo de la otra persona.
+  await db.query(`insert into public.note_reads (note_id, user_id) values ($1,$2)`, [unread.id, a]);
+  assert.deepEqual((await status(a, [unread.id, received.id])), []);
+  // Quien leyó no ve que lo vieron ni consulta lo que escribió el otro; cada quien ve solo lo que abrieron de lo suyo.
+  assert.deepEqual(await status(b, [sent.id, unread.id]), []);
+  assert.deepEqual((await status(b, [received.id])).map((r) => r.note_id), [received.id]);
+  assert.deepEqual(await status(a, [received.id]), []);
+  assert.deepEqual((await status(OUTSIDER, [sent.id, received.id, unread.id])), [], 'una persona de fuera no consulta noticas ajenas');
+  assert.deepEqual(await status(a, null), []);
+
+  // La tabla sigue sin ser legible por el remitente.
+  assert.equal((await call(a, `select 1 from public.note_reads where note_id = $1 and user_id = $2`, [sent.id, b])).length, 0);
+});
+
+test('lecturas: nada de borradores ni programadas, y un espacio que ya no es tuyo no responde', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const scheduled = await insertNote(a, space, b, { scheduled_at: new Date(Date.now() + 3600e3).toISOString() });
+  const draft = await insertNote(a, space, b, { status: 'draft' });
+  // La política no deja leer lo programado; se fuerza desde fuera para comprobar que la función tampoco lo cuenta.
+  await db.query(`insert into public.note_reads (note_id, user_id) values ($1,$3),($2,$3)`, [scheduled.id, draft.id, b]);
+  assert.deepEqual(await status(a, [scheduled.id, draft.id]), []);
+
+  const sent = await insertNote(a, space, b);
+  await readOf(b, sent.id);
+  assert.equal((await status(a, [sent.id])).length, 1);
+  await db.query(`delete from public.space_members where space_id = $1 and user_id = $2`, [space, a]);
+  assert.deepEqual(await status(a, [sent.id]), [], 'quien salió del espacio ya no ve nada de él');
+});
+
+test('lecturas: cada quien decide si comparte, y es de dos vías', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const toB = await insertNote(a, space, b);
+  const toA = await insertNote(b, space, a);
+  await readOf(b, toB.id);
+  await readOf(a, toA.id);
+  const share = (user, value) => call(user, `update public.profiles set share_reads = $2 where id = $1 returning share_reads`, [user, value]);
+  assert.equal((await db.query(`select share_reads from public.profiles where id = $1`, [a])).rows[0].share_reads, true, 'por defecto se comparte');
+  assert.equal((await status(a, [toB.id])).length, 1);
+  assert.equal((await status(b, [toA.id])).length, 1);
+
+  // Quien lee lo apaga: el remitente deja de ver, y quien lo apagó tampoco ve las suyas.
+  await share(b, false);
+  assert.deepEqual(await status(a, [toB.id]), [], 'b no comparte: a ve solo «enviada»');
+  assert.deepEqual(await status(b, [toA.id]), [], 'b no comparte: tampoco ve lo de a');
+  // Se aplica a lo ya leído y se puede volver atrás.
+  await share(b, true);
+  assert.equal((await status(a, [toB.id])).length, 1);
+
+  // Cada quien cambia solo lo suyo.
+  assert.equal((await as(a, (c) => c.query(`update public.profiles set share_reads = false where id = $1`, [b]), { commit: true })).rowCount, 0);
+  assert.equal((await db.query(`select share_reads from public.profiles where id = $1`, [b])).rows[0].share_reads, true);
+  await share(a, false);
+  assert.deepEqual(await status(a, [toB.id]), []);
+  assert.deepEqual(await status(b, [toA.id]), []);
+});
+
+test('lecturas: la base fija la hora y si se compartía al leer; el cliente no puede falsearlo ni cambiarlo', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const share = (user, value) => call(user, `update public.profiles set share_reads = $2 where id = $1`, [user, value]);
+  const readRow = async (note, user) => (await db.query(`select read_at, shared from public.note_reads where note_id = $1 and user_id = $2`, [note, user])).rows[0];
+  const [n1, n2, n3, n4] = [await insertNote(a, space, b), await insertNote(a, space, b), await insertNote(a, space, b), await insertNote(a, space, b)];
+
+  // Leer compartiendo: la hora la pone la base aunque el cliente mande otra, y shared sale true aunque diga false.
+  await call(b, `insert into public.note_reads (note_id, user_id, read_at, shared) values ($1,$2,'2000-01-01T00:00:00Z', false)`, [n1.id, b]);
+  const first = await readRow(n1.id, b);
+  assert.ok(Date.now() - first.read_at.getTime() < 60e3, 'read_at = now(), no lo que envió el cliente');
+  assert.equal(first.shared, true, 'shared sale del interruptor de quien lee, no de lo que envía');
+  assert.equal((await status(a, [n1.id])).length, 1);
+
+  // Leer con el interruptor apagado: shared queda en false aunque el cliente diga true.
+  await share(b, false);
+  await call(b, `insert into public.note_reads (note_id, user_id, shared) values ($1,$2,true)`, [n2.id, b]);
+  assert.equal((await readRow(n2.id, b)).shared, false);
+  assert.deepEqual(await status(a, [n2.id]), []);
+
+  // Volver a encenderlo NO destapa lo leído mientras estaba apagado; lo anterior compartido vuelve a verse.
+  await share(b, true);
+  assert.deepEqual(await status(a, [n2.id]), [], 'lo leído con el interruptor apagado sigue oculto');
+  assert.deepEqual((await status(a, [n1.id, n2.id])).map((r) => r.note_id), [n1.id]);
+  // Lo que se lea desde ahora, compartiendo, sí se ve.
+  await readOf(b, n3.id);
+  assert.equal((await readRow(n3.id, b)).shared, true);
+  assert.deepEqual((await status(a, [n1.id, n2.id, n3.id])).map((r) => r.note_id).sort(), [n1.id, n3.id].sort());
+
+  // Un UPDATE del cliente no cambia ni la hora ni el permiso (ni destapa n2).
+  const before = await readRow(n2.id, b);
+  await call(b, `update public.note_reads set read_at = '2000-01-01T00:00:00Z', shared = true where note_id = $1 and user_id = $2`, [n2.id, b]);
+  assert.deepEqual(await readRow(n2.id, b), before);
+  assert.deepEqual(await status(a, [n2.id]), []);
+  // El upsert que hace la app al abrir (ON CONFLICT DO NOTHING) tampoco mueve nada.
+  const kept = await readRow(n3.id, b);
+  await wait(20);
+  await call(b, `insert into public.note_reads (note_id, user_id) values ($1,$2) on conflict (note_id, user_id) do nothing`, [n3.id, b]);
+  assert.deepEqual(await readRow(n3.id, b), kept);
+
+  // Quien apaga el interruptor oculta también lo que se compartía antes; las tareas del servidor no pasan por el trigger.
+  await asService((c) => c.query(`insert into public.note_reads (note_id, user_id, read_at, shared) values ($1,$2,'2020-05-05T10:00:00Z', false)`, [n4.id, b]));
+  const svc = await readRow(n4.id, b);
+  assert.equal(svc.shared, false);
+  assert.equal(svc.read_at.toISOString(), '2020-05-05T10:00:00.000Z');
+  assert.deepEqual(await status(a, [n4.id]), []);
+});
+
+test('lecturas: las funciones nuevas no se pueden llamar desde la API', async () => {
+  const { b } = await pairOfUsers();
+  const priv = (await db.query(`select
+    has_function_privilege('authenticated', 'public.note_reads_before_write()', 'execute') as auth,
+    has_function_privilege('anon', 'public.note_reads_before_write()', 'execute') as anon,
+    has_function_privilege('public', 'public.note_reads_before_write()', 'execute') as pub`)).rows[0];
+  assert.deepEqual(priv, { auth: false, anon: false, pub: false });
+  await assert.rejects(call(b, `select public.note_reads_before_write()`), /permission denied/);
+});
+
+test('lecturas y edición: permisos explícitos y anon sin acceso', async () => {
+  const { a, b, space } = await pairOfUsers();
+  const note = await insertNote(a, space, b);
+  await assert.rejects(as(null, (c) => c.query(`select * from public.note_read_status($1::uuid[])`, [[note.id]]), { role: 'anon' }), /permission denied/);
+  const priv = (await db.query(`select
+    has_function_privilege('authenticated', 'public.note_read_status(uuid[])', 'execute') as auth,
+    has_function_privilege('service_role', 'public.note_read_status(uuid[])', 'execute') as service,
+    has_function_privilege('anon', 'public.note_read_status(uuid[])', 'execute') as anon,
+    has_function_privilege('public', 'public.note_read_status(uuid[])', 'execute') as pub,
+    has_column_privilege('authenticated', 'public.profiles', 'share_reads', 'update') as share,
+    has_column_privilege('authenticated', 'public.notes', 'edited_at', 'update') as edited,
+    has_column_privilege('anon', 'public.profiles', 'share_reads', 'select') as anon_share`)).rows[0];
+  assert.deepEqual(priv, { auth: true, service: true, anon: false, pub: false, share: true, edited: false, anon_share: false });
+  const fn = (await db.query(`select prosecdef, proconfig from pg_proc where proname = 'note_read_status'`)).rows[0];
+  assert.equal(fn.prosecdef, true);
+  assert.ok(fn.proconfig.some((c) => c.startsWith('search_path=')));
+});

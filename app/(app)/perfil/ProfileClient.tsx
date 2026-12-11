@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import {
-  removePushSubscriptionAction, savePushSubscriptionAction, signOutAction,
+  removePushSubscriptionAction, savePushSubscriptionAction, setShareReadsAction, signOutAction,
   updatePreferencesAction, updateProfileAction,
 } from "@/app/actions";
 import { AccountDeletion } from "@/components/AccountDeletion";
@@ -11,22 +11,26 @@ import type { Preferences } from "@/lib/types";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40";
 
-export function Toggle({ checked, onChange, label, hint, testId }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; testId?: string }) {
+export function Toggle({ checked, onChange, label, hint, testId, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; testId?: string; disabled?: boolean }) {
   return (
-    <label className="flex cursor-pointer items-start justify-between gap-4 py-3">
+    <label className={`flex items-start justify-between gap-4 py-3 ${disabled ? "cursor-progress opacity-70" : "cursor-pointer"}`}>
       <span>
         <span className="block text-[1rem]">{label}</span>
         {hint && <span className="mt-0.5 block text-[0.85rem] text-ink-soft">{hint}</span>}
       </span>
-      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer visually-hidden" data-testid={testId} />
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="peer visually-hidden" data-testid={testId} />
       <span aria-hidden="true" className="relative mt-0.5 h-7 w-12 shrink-0 rounded-full bg-ink/20 transition-colors duration-200 peer-checked:bg-terracota-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-terracota-ink after:absolute after:left-1 after:top-1 after:size-5 after:rounded-full after:bg-paper after:shadow after:transition-transform after:duration-200 after:[transition-timing-function:var(--ease-out)] peer-checked:after:translate-x-5" />
     </label>
   );
 }
 
-export function ProfileForm({ displayName, handwriting }: { displayName: string; handwriting: boolean }) {
+export function ProfileForm({ displayName, handwriting, shareReads }: { displayName: string; handwriting: boolean; shareReads: boolean }) {
   const [name, setName] = useState(displayName);
   const [hand, setHand] = useState(handwriting);
+  const [share, setShare] = useState(shareReads);
+  // Mientras se guarda, el interruptor queda quieto: así un fallo no pisa un
+  // cambio posterior al revertir.
+  const [sharePending, setSharePending] = useState(false);
   const [pending, start] = useTransition();
   const toast = useToast();
   const save = (n: string, h: boolean) => start(async () => {
@@ -49,6 +53,28 @@ export function ProfileForm({ displayName, handwriting }: { displayName: string;
           onChange={(v) => { setHand(v); save(name, v); }}
           label="Leer las noticas cortas con letra manuscrita"
           hint="Las largas siempre se muestran con letra de imprenta para leerlas cómodo."
+        />
+        <Toggle
+          checked={share}
+          disabled={sharePending}
+          onChange={(v) => {
+            setShare(v);
+            setSharePending(true);
+            void (async () => {
+              try {
+                const r = await setShareReadsAction(v);
+                if (!r.ok) { setShare(!v); toast(r.error, "error"); } else toast("Listo, quedó guardado.", "calm");
+              } catch {
+                setShare(!v);
+                toast("No se pudo guardar. Inténtalo de nuevo.", "error");
+              } finally {
+                setSharePending(false);
+              }
+            })();
+          }}
+          label="Que vean cuando leo sus noticas"
+          hint="Quien te escribe ve un visto discreto cuando abres su notica. Si lo apagas, la otra persona no verá cuándo lees (aunque quizá note que lo apagaste) y tú tampoco verás cuándo lee las tuyas. Lo que leas mientras está apagado sigue sin verse si lo vuelves a encender."
+          testId="pref-share-reads"
         />
       </div>
     </section>

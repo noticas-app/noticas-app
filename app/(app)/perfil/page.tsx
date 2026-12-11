@@ -30,7 +30,7 @@ export default async function ProfilePage() {
         </section>
       )}
 
-      <ProfileForm displayName={viewer.me.displayName} handwriting={viewer.me.handwriting} />
+      <ProfileForm displayName={viewer.me.displayName} handwriting={viewer.me.handwriting} shareReads={viewer.me.shareReads} />
 
       <section aria-labelledby="firma" className="flex flex-col gap-3">
         <h2 id="firma" className="text-[1.35rem] font-[450]">Tu firma</h2>

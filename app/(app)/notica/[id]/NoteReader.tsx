@@ -4,13 +4,16 @@ import { motion } from "motion/react";
 import { useCalm } from "@/components/Sensory";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useOptimistic, useState, useTransition, ViewTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition, ViewTransition } from "react";
 import { archiveNoteAction, deleteNoteAction, favoriteAction, markReadAction, reactAction } from "@/app/actions";
 import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash, ReactionIcon } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
 import { Envelope } from "@/components/paper";
+import { ReadReceipt } from "@/components/ReadReceipt";
 import { useToast } from "@/components/Toast";
 import { feel } from "@/lib/feel";
+import { editedLabel, type Receipt } from "@/lib/receipts";
+import { NoteInlineEditor } from "./NoteInlineEditor";
 import { REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type ReactionKind } from "@/lib/types";
 
 /*
@@ -35,9 +38,15 @@ const REACTION_PHRASE: Record<ReactionKind, string> = {
 };
 
 export function NoteReader({
-  note, mine, paused, hand, signerName, heading, dateLabel, partnerName,
+  note, mine, delivered, receipt, spaceId, paused, hand, signerName, heading, dateLabel, partnerName,
 }: {
-  note: NoteDetail; mine: boolean; paused: boolean; hand: boolean; signerName: string; heading: string; dateLabel: string; partnerName: string;
+  note: NoteDetail; mine: boolean;
+  /** Ya llegó a la otra persona (desde ahí solo se edita el texto y la canción). */
+  delivered: boolean;
+  /** Solo para quien la escribió: enviada o vista. */
+  receipt: Receipt | null;
+  spaceId: string;
+  paused: boolean; hand: boolean; signerName: string; heading: string; dateLabel: string; partnerName: string;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -51,6 +60,18 @@ export function NoteReader({
   const [reaction, setReaction] = useOptimistic(note.reaction);
   const [favorite, setFavorite] = useOptimistic(note.isFavorite);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editing, setEditing] = useState(false);
+  // Al cerrar el editor (guardar o cancelar) el foco vuelve al botón «Editar»,
+  // que se vuelve a montar al salir de la edición.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const focusEditButton = useRef(false);
+  const closeEditor = () => { focusEditButton.current = true; setEditing(false); };
+  useEffect(() => {
+    if (!editing && focusEditButton.current) {
+      focusEditButton.current = false;
+      editButton.current?.focus();
+    }
+  }, [editing]);
 
   useEffect(() => {
     if (!mine && !note.isRead && opened) markReadAction(note.id);
@@ -93,7 +114,17 @@ export function NoteReader({
           className="press -ml-2 inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-[0.95rem] text-ink-soft hover:text-ink">
           <IconBack size={20} /> Volver
         </button>
-        <span className="text-[0.85rem] text-ink-soft">{dateLabel}</span>
+        <span className="flex flex-wrap items-center justify-end gap-x-2 text-[0.85rem] text-ink-soft">
+          {receipt && <ReadReceipt receipt={receipt} size={16} />}
+          {dateLabel}
+          {note.editedAt && (
+            // Una marca apenas visible: la fecha exacta va en el título y para lectores de pantalla.
+            <time dateTime={note.editedAt} title={editedLabel(note.editedAt)} className="text-[0.75rem] text-ink-meta" data-testid="edited-mark">
+              <span aria-hidden="true">· editada</span>
+              <span className="visually-hidden">{editedLabel(note.editedAt)}</span>
+            </time>
+          )}
+        </span>
       </header>
 
       <h1 className="text-[1.9rem] font-[420] leading-tight">{heading}</h1>
@@ -120,6 +151,8 @@ export function NoteReader({
             Abrirlo ahora
           </button>
         </div>
+      ) : editing ? (
+        <NoteInlineEditor note={note} spaceId={spaceId} hand={hand} onDone={closeEditor} />
       ) : (
         <ViewTransition name={`note-${note.id}`} share="morph">
           <motion.div
@@ -188,7 +221,7 @@ export function NoteReader({
         </p>
       )}
 
-      {opened && (
+      {opened && !editing && (
         <div className="flex flex-wrap gap-2 border-t border-line pt-5">
           {!mine && !paused && (
             <Action href={`/escribir?responder=${note.id}`} icon={<IconReply size={20} />}>Responder con otra notica</Action>
@@ -199,7 +232,9 @@ export function NoteReader({
             </Action>
           )}
           {!paused && note.status === "sent" && <Action href={`/recuerdos?desde=${note.id}`} icon={<IconMemories size={20} />}>Convertir en recuerdo</Action>}
-          {mine && !paused && <Action href={`/escribir?editar=${note.id}`} icon={<IconPen size={20} />} testId="edit-note">Editar</Action>}
+          {/* Ya entregada: edición en el sitio (texto y canción). Borrador o programada: el editor completo. */}
+          {mine && !paused && delivered && <Action onClick={() => { setConfirmDelete(false); setEditing(true); }} icon={<IconPen size={20} />} testId="edit-note" buttonRef={editButton}>Editar</Action>}
+          {mine && !paused && !delivered && <Action href={`/escribir?editar=${note.id}`} icon={<IconPen size={20} />} testId="edit-note">Editar</Action>}
           {mine && !paused && note.status === "sent" && (
             <Action
               icon={<IconArchive size={20} />}
@@ -230,10 +265,11 @@ export function NoteReader({
   );
 }
 
-function Action({ children, icon, href, onClick, pressed, testId }: {
+function Action({ children, icon, href, onClick, pressed, testId, buttonRef }: {
   children: React.ReactNode; icon: React.ReactNode; href?: string; onClick?: () => void; pressed?: boolean; testId?: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
   const cls = "press inline-flex min-h-11 items-center gap-2 rounded-full border border-ink/15 bg-paper/70 px-4 text-[0.92rem] hover:border-ink/35";
   if (href) return <Link href={href} className={cls} data-testid={testId}>{icon} {children}</Link>;
-  return <button type="button" onClick={onClick} aria-pressed={pressed} className={cls} data-testid={testId}>{icon} {children}</button>;
+  return <button ref={buttonRef} type="button" onClick={onClick} aria-pressed={pressed} className={cls} data-testid={testId}>{icon} {children}</button>;
 }

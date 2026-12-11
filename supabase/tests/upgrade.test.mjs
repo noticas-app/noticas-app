@@ -35,10 +35,24 @@ before(async () => {
   // Una suscripción que la regla nueva ya no aceptaría.
   await t.call(ONE, `insert into public.push_subscriptions (user_id, endpoint, p256dh, auth) values ($1,'https://push.example.test/vieja','k','a')`, [ONE]);
 
+  // Una lectura hecha antes de que existiera el visto.
+  await t.call(TWO, `insert into public.note_reads (note_id, user_id) values ($1,$2)`, [note.id, TWO]);
+
   before_ = await counts();
   await apply(migrationFiles().slice(3));
 });
 after(async () => { await db?.end(); });
+
+test('actualización: los perfiles comparten lecturas, nada figura editado y las lecturas viejas quedan compartidas', async () => {
+  const profiles = await t.admin(`select id, share_reads from public.profiles order by id`);
+  assert.equal(profiles.length, 2);
+  assert.ok(profiles.every((p) => p.share_reads === true), 'por defecto se comparte');
+  assert.equal((await t.admin(`select count(*)::int as n from public.notes where edited_at is not null`))[0].n, 0);
+  const reads = await t.admin(`select shared from public.note_reads`);
+  assert.deepEqual(reads, [{ shared: true }], 'las lecturas anteriores quedan marcadas como compartidas');
+  // Con eso, quien escribió la notica ya ve que la abrieron.
+  assert.deepEqual((await t.call(ONE, `select note_id from public.note_read_status($1::uuid[])`, [[note.id]])).map((r) => r.note_id), [note.id]);
+});
 
 test('actualización: no se pierde nada y la pareja queda marcada como pareja', async () => {
   assert.deepEqual(await counts(), before_);

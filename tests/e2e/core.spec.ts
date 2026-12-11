@@ -56,9 +56,11 @@ test("6 y 7. editar una nota propia; rechazar la edición de una ajena", async (
   const ivan = await newSession(browser, "ivan");
   await writeNote(ivan.page, "Primera versión");
   const id = await lastSentId(ivan.page);
+  // Ya entregada: se edita en la propia notica (texto y canción).
   await ivan.page.getByTestId("edit-note").click();
-  await ivan.page.getByTestId("note-content").fill("Versión corregida");
-  await ivan.page.getByTestId("send-note").click();
+  await ivan.page.getByTestId("edit-content").fill("Versión corregida");
+  await ivan.page.getByTestId("save-edit").click();
+  await expect(ivan.page.getByTestId("inline-editor")).toHaveCount(0);
   await ivan.page.goto(`/notica/${id}`);
   await expect(ivan.page.getByTestId("note-sheet")).toContainText("Versión corregida");
 
