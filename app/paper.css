@@ -246,6 +246,42 @@ html[data-ambient] body {
 .index-tabs[data-end="true"] { --fade-r: 0px; }
 
 /* ------------------------------------------------------------------
+   Lo que llega cerrado: sello de lacre, carta y papel doblado.
+   ------------------------------------------------------------------ */
+.wax-seal {
+  position: relative;
+  display: block;
+  filter: drop-shadow(0 1px 2px rgb(84 62 40 / 0.4));
+}
+.wax-half {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  border-radius: 9999px;
+  background: var(--color-terracota);
+  box-shadow: inset 0 -2px 3px rgb(0 0 0 / 0.12), inset 0 2px 2px rgb(255 255 255 / 0.2);
+  transition: transform 360ms var(--ease-out), opacity 360ms var(--ease-out);
+}
+.wax-half[data-side="left"]  { clip-path: polygon(0 0, 52% 0, 43% 32%, 57% 58%, 47% 100%, 0 100%); }
+.wax-half[data-side="right"] { clip-path: polygon(52% 0, 100% 0, 100% 100%, 47% 100%, 57% 58%, 43% 32%); }
+.wax-seal[data-broken] .wax-half[data-side="left"]  { transform: translate(-34%, 16%) rotate(-24deg); opacity: 0; }
+.wax-seal[data-broken] .wax-half[data-side="right"] { transform: translate(34%, 20%) rotate(22deg); opacity: 0; }
+
+.letter-flap { fill: rgb(255 255 255 / 0.4); stroke: rgb(84 62 40 / 0.2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.letter-creases { fill: none; stroke: rgb(84 62 40 / 0.12); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+
+.closed-fold { perspective: 900px; }
+/* La mitad de abajo, doblada sobre la de arriba. */
+.fold-flap {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 52%;
+  background-color: color-mix(in oklab, var(--paper-bg) 92%, #7a5a3e);
+  background-image: linear-gradient(to bottom, rgb(255 255 255 / 0.4), transparent 30%), var(--grain);
+  box-shadow: 0 -7px 10px -7px rgb(84 62 40 / 0.4);
+  transform-origin: 50% 100%;
+  transition: transform 380ms var(--ease-out), opacity 380ms var(--ease-out);
+}
+.closed-note[data-opening] .fold-flap { transform: rotateX(-100deg); opacity: 0; }
+
+/* ------------------------------------------------------------------
    Movimiento del papel
    ------------------------------------------------------------------ */
 @keyframes paper-drop {

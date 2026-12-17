@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "../supabase/server";
+import { isClosed, sealUnopened } from "../opening";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
@@ -13,7 +14,7 @@ import type {
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
 const BUCKET = "noticas";
 const NOTE_COLUMNS =
-  "id, author_id, recipient_id, content, paper_color, paper_style, ink, stamp, signed, signature_path, note_kind, envelope_title, music_url, status, scheduled_at, delivered_at, created_at, updated_at, edited_at, author_archived_at, parent_note_id, note_attachments(id), note_reactions(reaction_type)";
+  "id, author_id, recipient_id, content, paper_color, paper_style, ink, stamp, opening_effect, signed, signature_path, note_kind, envelope_title, music_url, status, scheduled_at, delivered_at, created_at, updated_at, edited_at, author_archived_at, parent_note_id, note_attachments(id), note_reactions(reaction_type)";
 /** Tope de la base (note_read_status) por llamada. */
 const READ_STATUS_BATCH = 200;
 
@@ -225,14 +226,16 @@ export class SupabaseRepo implements Repo {
   private async decorate(rows: Row[], meId: string): Promise<NoteSummary[]> {
     const ids = rows.map((r) => r.id as string);
     if (!ids.length) return [];
-    const [{ data: reads }, { data: favs }] = await Promise.all([
+    const [{ data: reads, error: readsError }, { data: favs }] = await Promise.all([
       this.sb.from("note_reads").select("note_id").in("note_id", ids),
       this.sb.from("favorites").select("note_id").in("note_id", ids),
     ]);
+    // Sin saber qué está leído, todo lo recibido parecería sin abrir: mejor decirlo.
+    if (readsError) fail(readsError, "No pudimos cargar tus noticas. Inténtalo nuevamente.");
     const readSet = new Set((reads ?? []).map((r) => r.note_id));
     const favSet = new Set((favs ?? []).map((r) => r.note_id));
     const seenAt = await this.readStatus(rows, meId);
-    return rows.map((r) => ({
+    return rows.map((r) => sealUnopened<NoteSummary>({
       id: r.id as string,
       authorId: r.author_id as string,
       recipientId: r.recipient_id as string,
@@ -241,6 +244,7 @@ export class SupabaseRepo implements Repo {
       paperStyle: r.paper_style as NoteSummary["paperStyle"],
       ink: (r.ink as NoteSummary["ink"]) ?? "grafito",
       stamp: (r.stamp as NoteSummary["stamp"]) ?? "ninguna",
+      openingEffect: (r.opening_effect as NoteSummary["openingEffect"]) ?? "ninguno",
       signed: r.signed !== false,
       signaturePath: (r.signature_path as string) ?? null,
       kind: r.note_kind as NoteSummary["kind"],
@@ -259,7 +263,7 @@ export class SupabaseRepo implements Repo {
       isFavorite: favSet.has(r.id),
       reaction: ((r.note_reactions as { reaction_type: ReactionKind }[] | null)?.[0]?.reaction_type) ?? null,
       hasAttachments: ((r.note_attachments as unknown[] | null)?.length ?? 0) > 0,
-    }));
+    }, meId));
   }
 
   async listReceived({ limit = 60 } = {}) {
@@ -316,7 +320,10 @@ export class SupabaseRepo implements Repo {
     if (error) fail(error);
     if (!data) return null;
     const [summary] = await this.decorate([data], v.me.id);
-    const { data: atts } = await this.sb.from("note_attachments").select("id, storage_path, attachment_type").eq("note_id", id).order("created_at");
+    // Cerrada: ni siquiera se firman las direcciones de sus imágenes.
+    const { data: atts } = isClosed(summary, v.me.id)
+      ? { data: [] }
+      : await this.sb.from("note_attachments").select("id, storage_path, attachment_type").eq("note_id", id).order("created_at");
     let attachments: NoteDetail["attachments"] = [];
     if (atts?.length) {
       const { data: signed } = await this.sb.storage.from(BUCKET).createSignedUrls(atts.map((a) => a.storage_path), SIGNED_URL_TTL);
@@ -324,8 +331,17 @@ export class SupabaseRepo implements Repo {
     }
     let parent: NoteDetail["parent"] = null;
     if (summary.parentNoteId) {
-      const { data: p } = await this.sb.from("notes").select("id, content").eq("id", summary.parentNoteId).eq("space_id", v.spaceId).maybeSingle();
-      if (p) parent = { id: p.id, excerpt: (p.content as string).slice(0, 140) };
+      const { data: p } = await this.sb.from("notes").select("id, content, recipient_id").eq("id", summary.parentNoteId).eq("space_id", v.spaceId).maybeSingle();
+      if (p) {
+        // La notica a la que responde puede ser una que quien mira aún no abre.
+        let closed = false;
+        if (p.recipient_id === v.me.id) {
+          const { data: read, error: readError } = await this.sb.from("note_reads").select("note_id").eq("note_id", p.id).eq("user_id", v.me.id).maybeSingle();
+          if (readError) fail(readError, "No pudimos cargar tus noticas. Inténtalo nuevamente.");
+          closed = !read;
+        }
+        parent = { id: p.id, excerpt: closed ? "" : (p.content as string).slice(0, 140) };
+      }
     }
     return { ...summary, attachments, parent };
   }
@@ -339,6 +355,7 @@ export class SupabaseRepo implements Repo {
       paper_style: input.paperStyle,
       ink: input.ink,
       stamp: input.stamp,
+      opening_effect: input.openingEffect,
       signed: input.signed,
       note_kind: input.kind,
       envelope_title: input.kind === "abre_cuando" ? input.envelopeTitle : null,
@@ -434,7 +451,9 @@ export class SupabaseRepo implements Repo {
 
   async markRead(id: string) {
     const v = await this.requireNoteHere(id);
-    await this.sb.from("note_reads").upsert({ note_id: id, user_id: v.me.id }, { onConflict: "note_id,user_id", ignoreDuplicates: true });
+    const { error } = await this.sb.from("note_reads").upsert({ note_id: id, user_id: v.me.id }, { onConflict: "note_id,user_id", ignoreDuplicates: true });
+    // Sin lectura guardada la notica sigue cerrada: hay que decirlo.
+    if (error) fail(error, "No pudimos abrirla. Inténtalo nuevamente.");
   }
 
   async setReaction(id: string, reaction: ReactionKind | null) {

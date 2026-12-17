@@ -5,10 +5,11 @@ import { useCalm } from "@/components/Sensory";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition, ViewTransition } from "react";
-import { archiveNoteAction, deleteNoteAction, favoriteAction, markReadAction, reactAction } from "@/app/actions";
+import { archiveNoteAction, deleteNoteAction, favoriteAction, openNoteAction, reactAction } from "@/app/actions";
 import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash, ReactionIcon } from "@/components/icons";
+import { ClosedNote } from "@/components/ClosedNote";
 import { NoteSheet } from "@/components/NoteSheet";
-import { Envelope } from "@/components/paper";
+import { OpeningEffect } from "@/components/OpeningEffect";
 import { ReadReceipt } from "@/components/ReadReceipt";
 import { useToast } from "@/components/Toast";
 import { feel } from "@/lib/feel";
@@ -20,15 +21,20 @@ import { REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type React
 /*
  * Cómo se abre cada papel la primera vez (Emil: una sola animación
  * protagonista, ease-out, solo transform y opacity):
- * post-it se despega del bloc, la cartica se desdobla, la tarjeta se abre
- * sobre su bisagra y la hoja de cuaderno sube desde abajo.
+ * post-it se despega del bloc, la cartica y la hoja de cuaderno se desdoblan y
+ * la tarjeta se abre sobre su bisagra.
  */
 const OPEN: Record<PaperStyle, { initial: Record<string, number>; origin: string; duration: number }> = {
   postit:   { initial: { rotateX: -28, y: -10, opacity: 0 }, origin: "50% 0%", duration: 0.48 },
   carta:    { initial: { scaleY: 0.34, opacity: 0.4 }, origin: "50% 0%", duration: 0.62 },
   tarjeta:  { initial: { rotateY: -72, opacity: 0.3 }, origin: "0% 50%", duration: 0.58 },
-  cuaderno: { initial: { y: 28, opacity: 0 }, origin: "50% 100%", duration: 0.42 },
+  cuaderno: { initial: { scaleY: 0.5, opacity: 0.4 }, origin: "50% 0%", duration: 0.52 },
 };
+
+/** Lo que tarda en romperse el sello o levantarse el doblez antes de pedir el contenido. */
+const BREAK_MS = 380;
+/** Pasado esto sin contenido, se vuelve a cerrar para poder intentarlo otra vez. */
+const OPEN_DEADLINE_MS = 12_000;
 
 const REACTION_PHRASE: Record<ReactionKind, string> = {
   corazon: "le dejó un corazón",
@@ -55,11 +61,16 @@ export function NoteReader({
   const toast = useToast();
   const reduce = useCalm();
   const [pending, start] = useTransition();
-  const sealedEnvelope = !mine && note.kind === "abre_cuando" && !note.isRead;
-  const [opened, setOpened] = useState(!sealedEnvelope);
+  // La primera vez llega cerrada y sin contenido (ver lib/opening.ts). Abrirla
+  // guarda la lectura y el servidor responde ya con la notica completa.
+  const closed = !mine && !note.isRead;
   const [opening, setOpening] = useState(false);
+  // Sello, desdoblado, efecto y foco: solo en la pantalla donde se tocó. Si se
+  // abre en otro dispositivo, aquí simplemente aparece abierta.
+  const firstOpen = opening;
+  const [effectDone, setEffectDone] = useState(false);
+  const sheet = useRef<HTMLDivElement>(null);
   const [justReacted, setJustReacted] = useState<ReactionKind | null>(null);
-  const [firstOpen] = useState(!note.isRead && !mine);
   const [reaction, setReaction] = useOptimistic(note.reaction);
   const [favorite, setFavorite] = useOptimistic(note.isFavorite);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -76,21 +87,55 @@ export function NoteReader({
     }
   }, [editing]);
 
+  // Recién abierta: un roce de papel (si la persona activó los sonidos) y el
+  // foco pasa a la notica, porque el botón que se tocó ya no está.
   useEffect(() => {
-    if (!mine && !note.isRead && opened) markReadAction(note.id);
-  }, [mine, note.id, note.isRead, opened]);
+    if (!firstOpen || closed) return;
+    feel("abrir");
+    sheet.current?.focus({ preventScroll: true });
+  }, [firstOpen, closed]);
 
-  // Primera lectura: un roce de papel (si la persona activó los sonidos).
-  useEffect(() => {
-    if (firstOpen && opened) feel("abrir");
-  }, [firstOpen, opened]);
-
-  const openEnvelope = () => {
-    if (reduce) { setOpened(true); return; }
-    feel("papel");
+  // Cada toque es un intento; uno vencido que responde tarde no deshace el siguiente.
+  const attempt = useRef(0);
+  const openNote = async () => {
+    if (opening) return;
+    const current = ++attempt.current;
     setOpening(true);
-    setTimeout(() => setOpened(true), 380);
+    if (!reduce) {
+      feel("papel");
+      await new Promise((r) => setTimeout(r, BREAK_MS));
+    }
+    // Fuera de una transición: una petición colgada no retiene la pantalla.
+    let problem: string | null = null;
+    try {
+      const r = await openNoteAction(note.id);
+      if (!r.ok) problem = r.error;
+    } catch {
+      problem = "No pudimos abrirla. Revisa tu conexión e inténtalo nuevamente.";
+    }
+    if (problem && attempt.current === current) {
+      toast(problem, "error");
+      setOpening(false);
+    }
   };
+
+  // Plazo para que llegue el contenido, responda o no la petición.
+  useEffect(() => {
+    if (!opening || !closed) return;
+    const timer = setTimeout(() => {
+      attempt.current += 1;
+      setOpening(false);
+      toast("Está tardando demasiado. Revisa tu conexión y vuelve a tocarla.", "error");
+      // Next envía las acciones de a una, así que la colgada frenaría el
+      // reintento. Una navegación la descarta (y trae la notica si alcanzó a
+      // abrirse). Solo si el servidor responde, para no caer en «sin conexión».
+      const path = `/notica/${note.id}`;
+      fetch("/api/space", { cache: "no-store", signal: AbortSignal.timeout(5000) })
+        .then((r) => { if (r.ok && window.location.pathname === path) router.replace(path, { scroll: false }); })
+        .catch(() => {});
+    }, OPEN_DEADLINE_MS);
+    return () => clearTimeout(timer);
+  }, [opening, closed, note.id, router, toast]);
   const how = OPEN[note.paperStyle];
 
   const react = (k: ReactionKind) =>
@@ -134,32 +179,27 @@ export function NoteReader({
 
       {note.parent && (
         <Link href={`/notica/${note.parent.id}`} className="text-[0.92rem] text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink">
-          En respuesta a «{note.parent.excerpt}{note.parent.excerpt.length >= 140 ? "…" : ""}»
+          {note.parent.excerpt
+            ? <>En respuesta a «{note.parent.excerpt}{note.parent.excerpt.length >= 140 ? "…" : ""}»</>
+            : "En respuesta a una notica que aún no abres"}
         </Link>
       )}
 
-      {!opened ? (
-        <div className="flex flex-col items-start gap-5">
-          <motion.div
-            className="w-full max-w-md"
-            animate={opening ? { y: 26, rotate: -2, opacity: 0 } : { y: 0, rotate: 0, opacity: 1 }}
-            transition={{ duration: 0.36, ease: [0.23, 1, 0.32, 1] }}
-          >
-            <Envelope color={note.paperColor} label={`Sobre: ${note.envelopeTitle}`} testId="open-when-envelope" stamp={note.stamp} uid={note.id}>
-              <p className="text-[0.85rem] text-ink-meta">Ábrelo cuando…</p>
-              <p className="mt-1 font-serif text-[1.35rem] leading-snug text-ink">{note.envelopeTitle}</p>
-            </Envelope>
-          </motion.div>
-          <button type="button" onClick={openEnvelope} disabled={opening} className="press min-h-12 rounded-full bg-ink px-6 text-paper" data-testid="open-envelope">
-            Abrirlo ahora
-          </button>
-        </div>
+      {closed ? (
+        <ViewTransition name={`note-${note.id}`} share="morph" exit="none">
+          <div>
+            <ClosedNote note={note} from={signerName} opening={opening} calm={reduce} onOpen={openNote} />
+          </div>
+        </ViewTransition>
       ) : editing ? (
         <NoteInlineEditor note={note} spaceId={spaceId} hand={hand} onDone={closeEditor} />
       ) : (
-        <ViewTransition name={`note-${note.id}`} share="morph">
+        // Recién abierta no hereda la transición desde la lista: la anima el desdoblado.
+        <ViewTransition name={firstOpen ? `opened-${note.id}` : `note-${note.id}`} share="morph" enter={firstOpen ? "none" : "auto"}>
           <motion.div
-            initial={(firstOpen || sealedEnvelope) && !reduce ? how.initial : false}
+            ref={sheet}
+            {...(firstOpen ? { tabIndex: -1, role: "group", "aria-label": `Notica abierta, de ${signerName}` } : {})}
+            initial={firstOpen && !reduce ? how.initial : false}
             animate={{ opacity: 1, scaleY: 1, rotateX: 0, rotateY: 0, y: 0 }}
             transition={{ duration: how.duration, ease: [0.23, 1, 0.32, 1] }}
             style={{ transformOrigin: how.origin, transformPerspective: 1100 }}
@@ -176,7 +216,7 @@ export function NoteReader({
               hand={hand}
               signerName={signerName}
               signaturePath={note.signaturePath}
-              tape={!note.isRead && !mine}
+              tape={firstOpen}
               musicUrl={note.musicUrl}
               linkPreview={linkPreview}
               images={note.attachments}
@@ -185,7 +225,11 @@ export function NoteReader({
         </ViewTransition>
       )}
 
-      {opened && !mine && !paused && note.status === "sent" && (
+      {firstOpen && !closed && !reduce && !effectDone && note.openingEffect !== "ninguno" && (
+        <OpeningEffect effect={note.openingEffect} onDone={() => setEffectDone(true)} />
+      )}
+
+      {!closed && !mine && !paused && note.status === "sent" && (
         <section aria-label="Responder con un gesto" className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Reacciones">
             {REACTIONS.map((k) => {
@@ -225,7 +269,7 @@ export function NoteReader({
         </p>
       )}
 
-      {opened && !editing && (
+      {!closed && !editing && (
         <div className="flex flex-wrap gap-2 border-t border-line pt-5">
           {!mine && !paused && (
             <Action href={`/escribir?responder=${note.id}`} icon={<IconReply size={20} />}>Responder con otra notica</Action>

@@ -48,7 +48,7 @@ export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; pau
             {fromNote && (
               <>
                 <input type="hidden" name="noteId" value={fromNote.id} />
-                <p className="text-[0.9rem] text-ink-soft">Desde la notica «{fromNote.excerpt}…»</p>
+                <p className="text-[0.9rem] text-ink-soft">{fromNote.excerpt ? `Desde la notica «${fromNote.excerpt}…»` : "Desde una notica que aún no abres."}</p>
               </>
             )}
             <label className="block text-[0.95rem]">Nombre del recuerdo

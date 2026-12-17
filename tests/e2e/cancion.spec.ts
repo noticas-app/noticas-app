@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { newSession, noHorizontalOverflow, resetData, signIn } from "./helpers";
+import { newSession, noHorizontalOverflow, openSealedLetter, resetData, signIn } from "./helpers";
 
 // La canción de una notica: tarjeta en la lectura (sin hablar con YouTube ni
 // Spotify hasta que se toca «Reproducir») y una marca en las tarjetas de las
@@ -55,6 +55,7 @@ async function openNote(page: Page, list: "recibidas" | "enviadas", text: string
 
 test("la tarjeta no toca a YouTube ni a Spotify hasta que se reproduce, y se cierra", async ({ page }) => {
   await signIn(page, "laura");
+  await openSealedLetter(page);
   const requests = trackProviderRequests(page);
   await openNote(page, "recibidas", SPOTIFY_NOTE);
 
@@ -178,6 +179,7 @@ test("YouTube: video y lista abren su reproductor sin cookies; lo no incrustable
 test("a 375 px la tarjeta cabe, sin desbordar", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page, "laura");
+  await openSealedLetter(page);
   await openNote(page, "recibidas", SPOTIFY_NOTE);
   const card = page.getByTestId("song-preview");
   await expect(card).toBeVisible();
@@ -198,6 +200,7 @@ test("a 375 px la tarjeta cabe, sin desbordar", async ({ page }) => {
 test("las listas marcan las noticas con canción (nota musical), recibidas y enviadas, sin salirse del pie a 375 px", async ({ browser }) => {
   const laura = await newSession(browser, "laura", { viewport: { width: 375, height: 812 } });
   const ivan = await newSession(browser, "ivan", { viewport: { width: 375, height: 812 } });
+  await openSealedLetter(laura.page);
 
   for (const [who, list, withSong, without] of [
     [laura, "recibidas", SPOTIFY_NOTE, PLAIN_NOTE] as const,
@@ -253,6 +256,7 @@ test("las listas marcan las noticas con canción (nota musical), recibidas y env
 
 test("teclado: Enter y Espacio reproducen, Escape cierra y el foco vuelve al botón", async ({ page }) => {
   await signIn(page, "laura");
+  await openSealedLetter(page);
   await openNote(page, "recibidas", SPOTIFY_NOTE);
   const card = page.getByTestId("song-preview");
   const play = card.getByTestId("song-play");
@@ -281,6 +285,7 @@ test("teclado: Enter y Espacio reproducen, Escape cierra y el foco vuelve al bot
 
 test("si los metadatos llegan después del toque, el reproductor no se reinicia", async ({ page }) => {
   await signIn(page, "laura");
+  await openSealedLetter(page);
   // Vista previa: oEmbed de ejemplo que tarda 2,5 s (ver `noticas_preview_song_delay` en la página de la notica).
   await page.context().addCookies([{ name: "noticas_preview_song_delay", value: "2500", url: new URL(page.url()).origin }]);
   const requests = trackProviderRequests(page);
@@ -307,6 +312,7 @@ test("si los metadatos llegan después del toque, el reproductor no se reinicia"
 
 test("en una carga completa, el botón responde sin esperar a los metadatos", async ({ page }) => {
   await signIn(page, "laura");
+  await openSealedLetter(page);
   await page.context().addCookies([{ name: "noticas_preview_song_delay", value: "4000", url: new URL(page.url()).origin }]);
   await openNote(page, "recibidas", SPOTIFY_NOTE);
   // Recarga: la respuesta sigue abierta hasta que llegan los metadatos (4 s), pero la tarjeta ya es interactiva.
@@ -319,6 +325,7 @@ test("en una carga completa, el botón responde sin esperar a los metadatos", as
 
 test("guardar o reaccionar con el reproductor abierto no lo recarga", async ({ page }) => {
   await signIn(page, "laura");
+  await openSealedLetter(page);
   const requests = trackProviderRequests(page);
   await openNote(page, "recibidas", SPOTIFY_NOTE);
   await page.getByTestId("song-play").click();

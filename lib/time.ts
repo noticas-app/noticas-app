@@ -51,6 +51,18 @@ export function formatLongDate(iso: string) {
   return dateYearFmt.format(new Date(iso));
 }
 
+/** «Faltan 2 d 4 h», «Faltan 4 h 12 min», «Faltan 45 s»: más fino a medida que se acerca. */
+export function formatRemaining(ms: number) {
+  const total = Math.ceil(ms / 1000);
+  if (total <= 0) return "Ya casi se abre";
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const min = Math.floor((total % 3600) / 60);
+  const units: [number, string][] = d ? [[d, "d"], [h, "h"]] : h ? [[h, "h"], [min, "min"]] : [[min, "min"], [total % 60, "s"]];
+  const shown = units.filter(([n]) => n > 0);
+  return `${shown[0][0] === 1 ? "Falta" : "Faltan"} ${shown.map(([n, unit]) => `${n} ${unit}`).join(" ")}`;
+}
+
 export function formatDateOnly(date: string) {
   return dateYearFmt.format(new Date(`${date}T12:00:00${OFFSET}`));
 }

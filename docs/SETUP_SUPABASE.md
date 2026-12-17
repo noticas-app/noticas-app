@@ -34,6 +34,7 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 4. `supabase/migrations/20261213000000_espacios_invitaciones.sql`
 5. `supabase/migrations/20261214000000_pausa_y_borrado.sql`
 6. `supabase/migrations/20261215000000_editar_y_lecturas.sql`
+7. `supabase/migrations/20261218000000_efectos.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -45,6 +46,7 @@ En este orden:
 
 1. Ejecuta `20261213000000_espacios_invitaciones.sql` y después `20261214000000_pausa_y_borrado.sql`. La versión anterior de la app sigue funcionando con la base ya migrada. La versión nueva **no** funciona sin las dos.
 1. bis. Ejecuta `20261215000000_editar_y_lecturas.sql` **antes** de publicar la versión con edición y vistos: la app lee `notes.edited_at` y `profiles.share_reads`. Con la versión anterior de la app esta migración solo cambia una cosa: una notica ya entregada deja de aceptar cambios de papel, tinta o estampilla (solo texto y enlace).
+1. ter. Ejecuta `20261218000000_efectos.sql` **antes** de publicar la versión con la primera apertura y los efectos: la app lee y escribe `notes.opening_effect`, así que sin la migración no carga ni guarda noticas. La versión anterior de la app sigue funcionando con la base ya migrada.
 2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
 3. Publica el código nuevo. `vercel.json` registra la purga diaria.
 4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).

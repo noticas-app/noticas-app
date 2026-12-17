@@ -62,6 +62,7 @@ const { isPushEndpoint } = await import('../../lib/push-endpoint.ts');
 const { authorizedCron } = await import('../../lib/cron-auth.ts');
 const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
+const { formatRemaining } = await import('../../lib/time.ts');
 const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN, TIKTOK_EMBED_ORIGIN } = await import('../../lib/song.ts');
 const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
 const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok-short.ts');
@@ -205,7 +206,7 @@ test('repo: sin filas afectadas, archivar, quitar un recuerdo y quitar un plan f
   assert.deepEqual(globalThis.fake.client.removed, ['memories/a/f.jpg']);
 });
 
-const draft = { content: 'Hola', paperColor: 'crema', paperStyle: 'carta', ink: 'azul', stamp: 'luna', signed: true, kind: 'notica', envelopeTitle: null, musicUrl: null, scheduledAt: null, parentNoteId: null };
+const draft = { content: 'Hola', paperColor: 'crema', paperStyle: 'carta', ink: 'azul', stamp: 'luna', openingEffect: 'ninguno', signed: true, kind: 'notica', envelopeTitle: null, musicUrl: null, scheduledAt: null, parentNoteId: null };
 
 test('repo: lo escrito para un espacio que dejó de ser el activo no se guarda', async () => {
   const client = world();
@@ -262,6 +263,90 @@ test('repo: las reacciones avisan por la marca de una sola vez', async () => {
   await repo.setReaction('nota-b', null);
   await repo.setReaction('nota-b', 'abrazo');
   assert.ok(globalThis.fake.pushes.every((p) => p[0] === 'once' && p[1] === 'reaction_notified_at'));
+});
+
+/** Una recibida sin abrir, con de todo, y una mía que responde a ella. */
+function closedWorld() {
+  const client = world();
+  const sent = { space_id: B, status: 'sent', delivered_at: '2020-01-01T00:00:00Z' };
+  client.tables.notes.push(
+    { ...sent, id: 'cerrada', author_id: 'bea', recipient_id: ME, content: 'Secreto', music_url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC',
+      signature_path: 'M0 0 L 1 1', opening_effect: 'confeti', note_attachments: [{ id: 'foto' }] },
+    { ...sent, id: 'respuesta', author_id: ME, recipient_id: 'bea', content: 'Respuesta', parent_note_id: 'cerrada' },
+  );
+  client.tables.note_attachments = [{ id: 'foto', note_id: 'cerrada', storage_path: 'notes/b/cerrada/f.jpg', attachment_type: 'photo' }];
+  client.tables.note_reads = [];
+  client.tables.favorites = [{ note_id: 'cerrada', user_id: ME }];
+  return client;
+}
+
+test('repo: lo recibido sin abrir no trae texto, enlace, firma ni imágenes en ninguna lectura', async () => {
+  const client = closedWorld();
+  const repo = await SupabaseRepo.create();
+  const hidden = (n) => assert.deepEqual([n.content, n.musicUrl, n.signaturePath, n.hasAttachments, n.isRead], ['', null, null, false, false]);
+  hidden((await repo.listReceived()).find((n) => n.id === 'cerrada'));
+  hidden((await repo.listFavorites()).find((n) => n.id === 'cerrada'));
+  const detail = await repo.getNote('cerrada');
+  hidden(detail);
+  assert.deepEqual(detail.attachments, []);
+  assert.equal(client.log.some((q) => q.table === 'note_attachments'), false, 'ni se consultan sus archivos');
+  assert.equal(detail.openingEffect, 'confeti');
+  assert.equal((await repo.getNote('respuesta')).parent.excerpt, '', 'tampoco como cita de la respuesta');
+});
+
+test('repo: una vez abierta llega completa', async () => {
+  const client = closedWorld();
+  client.tables.note_reads.push({ note_id: 'cerrada', user_id: ME });
+  const repo = await SupabaseRepo.create();
+  const detail = await repo.getNote('cerrada');
+  assert.equal(detail.content, 'Secreto');
+  assert.ok(detail.musicUrl);
+  assert.equal(detail.attachments.length, 1);
+  assert.equal((await repo.getNote('respuesta')).parent.excerpt, 'Secreto');
+});
+
+test('repo: si la lectura no se guarda, abrir falla y se dice', async () => {
+  const client = closedWorld();
+  const from = client.from;
+  client.from = (table) => (table === 'note_reads'
+    ? { upsert: async () => ({ error: { code: '42501', message: 'denegado' } }) }
+    : from(table));
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.markRead('cerrada'), (e) => e.userMessage === 'No pudimos abrirla. Inténtalo nuevamente.');
+});
+
+test('repo: si no se puede saber qué está leído, se avisa en vez de cerrarlo todo', async () => {
+  const client = closedWorld();
+  const from = client.from;
+  const broken = { then: (res) => res({ data: null, error: { code: '57014', message: 'tiempo agotado' } }) };
+  const chain = new Proxy(broken, { get: (t, prop) => (prop === 'then' ? t.then : () => chain) });
+  client.from = (table) => (table === 'note_reads' ? chain : from(table));
+  const repo = await SupabaseRepo.create();
+  const told = (e) => e.userMessage === 'No pudimos cargar tus noticas. Inténtalo nuevamente.';
+  await assert.rejects(repo.listReceived(), told);
+  await assert.rejects(repo.getNote('cerrada'), told);
+});
+
+test('efecto al abrir: solo los de la lista, «ninguno» por defecto, y se guarda con la notica', async () => {
+  const base = { ...draft, spaceId: '33333333-3333-4333-8333-333333333333', send: true };
+  assert.equal(noteInputSchema.parse({ ...base, openingEffect: undefined }).openingEffect, 'ninguno');
+  assert.equal(noteInputSchema.parse({ ...base, openingEffect: 'petalos' }).openingEffect, 'petalos');
+  assert.equal(noteInputSchema.safeParse({ ...base, openingEffect: 'fuegos' }).success, false);
+  const client = world();
+  await (await SupabaseRepo.create()).saveNote({ ...draft, spaceId: B, send: false, openingEffect: 'escarcha' }, []);
+  assert.equal(client.log.find((q) => q.table === 'notes' && q.op === 'insert').payload.opening_effect, 'escarcha');
+});
+
+test('cuenta regresiva: más fina a medida que se acerca, en singular cuando toca', () => {
+  const s = (d, h, m, sec) => (d * 86400 + h * 3600 + m * 60 + sec) * 1000;
+  assert.equal(formatRemaining(s(2, 4, 30, 0)), 'Faltan 2 d 4 h');
+  assert.equal(formatRemaining(s(1, 0, 0, 0)), 'Falta 1 d');
+  assert.equal(formatRemaining(s(0, 4, 12, 40)), 'Faltan 4 h 12 min');
+  assert.equal(formatRemaining(s(0, 0, 12, 30)), 'Faltan 12 min 30 s');
+  assert.equal(formatRemaining(s(0, 0, 1, 0)), 'Falta 1 min');
+  assert.equal(formatRemaining(400), 'Falta 1 s');
+  assert.equal(formatRemaining(0), 'Ya casi se abre');
+  assert.equal(formatRemaining(-5000), 'Ya casi se abre');
 });
 
 function pushWorld({ member = true, paused = false } = {}) {

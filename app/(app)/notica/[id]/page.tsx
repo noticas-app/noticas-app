@@ -42,17 +42,16 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
   // Lo demás no se espera: título y portada de una canción llegan después con oEmbed y completan la tarjeta
   // sin bloquear la nota. TikTok no consulta oEmbed (no devuelve título, autor ni portada de un video: el
   // @usuario sale de la dirección). En vista previa no se consulta nada (salvo que se pida para revisar la
-  // portada) ni para un sobre «Ábrelo cuando…» que todavía no se puede abrir.
+  // portada). De una notica recibida sin abrir no hay enlace que consultar: llega sin él (lib/opening.ts).
   const info = note.musicUrl ? classifyLink(note.musicUrl) : null;
-  const sealed = !mine && note.kind === "abre_cuando" && !note.isRead;
   const live = !isPreviewMode() || process.env.NOTICAS_PREVIEW_SONG_META === "1";
   let song: Song | null = null;
   if (info?.kind === "song") song = info.song;
-  else if (info?.kind === "tiktok-short" && !sealed && live) song = await resolveTikTokShort(info.short);
+  else if (info?.kind === "tiktok-short" && live) song = await resolveTikTokShort(info.short);
   let linkPreview: { song: Song; meta: Promise<SongMeta | null> } | undefined;
   if (song) {
     let meta: Promise<SongMeta | null>;
-    if (sealed || song.provider === "tiktok") meta = Promise.resolve(null);
+    if (song.provider === "tiktok") meta = Promise.resolve(null);
     else if (isPreviewMode()) {
       // Cookie solo de pruebas: simula oEmbed lento (ver tests/e2e/cancion.spec.ts).
       const delay = Number((await cookies()).get("noticas_preview_song_delay")?.value);
@@ -65,6 +64,7 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
 
   return (
     <NoteReader
+      key={note.id}
       note={note}
       mine={mine}
       delivered={delivered}

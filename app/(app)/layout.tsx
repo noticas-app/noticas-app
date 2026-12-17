@@ -47,6 +47,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         supabaseUrl={supabaseConfig.url}
         supabaseAnonKey={supabaseConfig.anonKey}
         nextUnlockAt={sealed[0]?.deliveredAt ?? null}
+        // eslint-disable-next-line react-hooks/purity -- la hora de este pintado en el servidor
+        serverNow={Date.now()}
       />
     </ToastProvider>
   );

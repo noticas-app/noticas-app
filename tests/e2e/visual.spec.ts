@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { noHorizontalOverflow, resetData, signIn } from "./helpers";
+import { noHorizontalOverflow, openClosedNote, resetData, signIn } from "./helpers";
 
 // Capturas de validación visual en los viewports del brief. Se guardan en
 // docs/screenshots para revisarlas a ojo; no son comparaciones de píxeles.
@@ -38,6 +38,11 @@ for (const [w, h] of VIEWPORTS) {
     await page.getByTestId("note-card").first().click();
     await page.waitForURL(/\/notica\//);
     await page.waitForTimeout(900);
+    // Si está sin abrir, se abre y se espera a que terminen el desdoblado y el efecto.
+    if (await page.getByTestId("closed-note").isVisible()) {
+      await openClosedNote(page);
+      await page.waitForTimeout(2500);
+    }
     await expect(page.getByTestId("note-sheet")).toBeVisible();
     await page.screenshot({ path: `docs/screenshots/lectura-${w}x${h}.jpg`, type: "jpeg", quality: 82, fullPage: true });
   });

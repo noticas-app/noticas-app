@@ -68,6 +68,7 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | `notes.paper_style`, `envelope_title`, `music_url`, `author_archived_at`, `notified_at` | Estilo de papel, sobres «Abre cuando…», enlace (cualquier https; el nombre `music_url` es una deuda), archivo personal y control de avisos. |
 | Tabla `note_reads` (no en el brief) | Distinguir nuevas de abiertas para quien recibe. El remitente no puede leerla; solo ve un visto discreto a través de `note_read_status()` y únicamente si las dos personas lo permiten (`profiles.share_reads`). |
 | `notes.edited_at` | La pone el trigger cuando cambia el texto o el enlace de una notica ya entregada; el cliente no puede escribirla. |
+| `notes.opening_effect` | Efecto de la primera apertura (`ninguno`, `confeti`, `escarcha`, `petalos`), elegido por quien escribe. Como el papel, el trigger no deja cambiarlo después de entregada. |
 | `note_reactions` única por (nota, persona) | Una reacción por persona, cambiable. Solo quien recibe reacciona. Sin contadores. |
 | Tabla `nudges` («Pensé en ti») | Límite de uno cada 10 min; sin estadísticas en la interfaz. |
 | `memories` con `note_id`, `anecdote`, `song_url`, `photo_path` | Un recuerdo puede nacer de una notica. |
@@ -92,6 +93,18 @@ La RLS permite ver todos los espacios propios, así que la app acota **cada lect
 3. La política `notes_select` solo deja leer al destinatario si `delivered_at <= now()`. Antes de eso la nota **no existe** para él (tampoco por Realtime, Storage ni la exportación).
 4. `sealed_notes()` devuelve solo id, autor, tipo, color y hora para dibujar el sobre.
 5. El cliente programa un refresco a esa hora; el cron `/api/cron/deliver` envía el aviso push.
+
+## Primera apertura
+
+No hay estado nuevo: una notica está cerrada si quien mira la recibe y todavía no tiene su lectura en `note_reads` (`lib/opening.ts`).
+
+1. Los dos repositorios entregan las noticas cerradas sin texto, enlace, firma ni fotos (`sealUnopened`), también como extracto de una respuesta o un recuerdo. No se consultan adjuntos ni metadatos del enlace.
+2. `ClosedNote` dibuja el sello, el doblez o el sobre. Un toque llama a `openNoteAction`, que guarda la lectura (ahí nace el «visto»); el servidor responde en la misma petición con la notica completa.
+3. El efecto (`OpeningEffect`, un canvas propio de unos 2 s, sin dependencias ni red) solo se monta en esa primera apertura. Con menos movimiento no hay sello que se parte, desdoblado ni partículas.
+
+Abrir tiene un plazo de 12 s: si el contenido no llega, vuelve a verse cerrada y se puede tocar de nuevo (una navegación descarta la acción colgada, que Next si no dejaría en cola por delante del reintento).
+
+Las sorpresas programadas usan `Countdown`: el primer pintado parte de la hora del servidor y sigue con el reloj local corregido contra ella (`lib/clock.ts`). Al llegar a cero pide a `LiveUpdates` que vuelva a consultar el tablero, y sigue insistiendo cada medio minuto mientras la tarjeta esté en pantalla.
 
 ## Tiempo real
 

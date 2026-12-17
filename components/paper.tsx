@@ -1,13 +1,15 @@
 import { ViewTransition } from "react";
 import Link from "next/link";
 import type { NoteSummary, PaperColor, PaperStyle, SealedNote, Stamp, Viewer } from "@/lib/types";
-import { formatWhen } from "@/lib/time";
+import { formatLongDate, formatTime, formatWhen } from "@/lib/time";
 import { linkMarkKind } from "@/lib/link";
+import { isClosed } from "@/lib/opening";
 import { readReceipt, receiptLabel } from "@/lib/receipts";
-import { LogoMark } from "./Logo";
+import { Countdown, LockedSurprise } from "./Countdown";
 import { ReadReceipt } from "./ReadReceipt";
 import { LINK_CARD_LABEL, LinkMark } from "./LinkMark";
 import { PostageStamp, Postmark } from "./illustrations";
+import { WaxSeal } from "./WaxSeal";
 
 function hash(id: string) {
   let h = 0;
@@ -66,14 +68,16 @@ export function NoteCard({
 }: { note: NoteSummary; viewer: Viewer; size?: "md" | "lg"; mural?: boolean }) {
   const unread = !note.isRead;
   const hand = prefersHand(viewer, note.content);
-  const sealedOpenWhen = note.kind === "abre_cuando" && note.recipientId === viewer.me.id && unread;
+  // Recibida y sin abrir: se ve cerrada (y el contenido ni siquiera llega hasta aquí).
+  const closed = isClosed(note, viewer.me.id);
+  const sealedOpenWhen = note.kind === "abre_cuando" && closed;
   const delivered = note.deliveredAt ?? note.createdAt;
   // eslint-disable-next-line react-hooks/purity -- marca de "recién llegada", se recalcula en cada render del servidor
   const fresh = unread && Date.now() - new Date(delivered).getTime() < FRESH_MS;
   // Solo las que escribió quien mira y ya llegaron (ver lib/receipts.ts).
   const receipt = readReceipt(note, viewer.me.id);
-  // Una notica con canción o enlace lo avisa (en un sobre «Ábrelo cuando…» sin abrir no: sería adelantar la sorpresa).
-  const markKind = note.musicUrl && !sealedOpenWhen ? linkMarkKind(note.musicUrl) : null;
+  // Una notica con canción o enlace lo avisa (cerrada no: sería adelantar la sorpresa).
+  const markKind = note.musicUrl && !closed ? linkMarkKind(note.musicUrl) : null;
   const pad = note.paperStyle === "tarjeta" ? "p-6 pt-7" : size === "lg" ? "p-6 pt-7" : "p-5 pt-6";
   return (
     <Link
@@ -95,6 +99,8 @@ export function NoteCard({
           )}
           {sealedOpenWhen ? (
             <SealedFace title={note.envelopeTitle ?? "Ábrelo cuando…"} />
+          ) : closed ? (
+            <ClosedFace style={note.paperStyle} />
           ) : (
             <p
               className={`note-text ink-text ${hand ? "hand text-[1.32rem] leading-[1.32]" : "print-text text-[1rem]"} ${mural ? "line-clamp-6" : "line-clamp-5"} whitespace-pre-line ${note.stamp !== "ninguna" ? "pr-10" : ""}`}
@@ -128,16 +134,34 @@ function SealedFace({ title }: { title: string }) {
   );
 }
 
+/** La cara de una notica sin abrir: carta con sello o papel doblado. */
+function ClosedFace({ style }: { style: PaperStyle }) {
+  const letter = style === "carta";
+  return (
+    <div className="flex flex-1 flex-col items-start gap-2" data-testid="closed-face">
+      {letter ? (
+        <WaxSeal size={40} />
+      ) : (
+        <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" className="text-ink">
+          <path d="M7 6h26v17H7z" fill="rgb(255 255 255 / .45)" stroke="currentColor" strokeOpacity=".45" strokeWidth="1.4" />
+          <path d="M7 23h26l-4 11H11z" fill="rgb(84 62 40 / .14)" stroke="currentColor" strokeOpacity=".45" strokeWidth="1.4" strokeLinejoin="round" />
+        </svg>
+      )}
+      <p className="font-serif text-[1.15rem] leading-snug text-ink">{letter ? "Una carta sellada para ti" : "Una notica doblada para ti"}</p>
+    </div>
+  );
+}
+
 const ENVELOPE_BG: Record<PaperColor, string> = {
   crema: "#f3ecdd", rosa: "#efd3d6", mantequilla: "#f3e6b6", salvia: "#dbe5d5", azul: "#dce6f0", lavanda: "#e6ddee",
 };
 
 /** Sobre cerrado con solapa, sello de lacre, estampilla y matasellos. */
 export function Envelope({
-  color, children, href, label, testId, stamp = "ninguna", postmark, uid = "",
+  color, children, href, label, testId, stamp = "ninguna", postmark, uid = "", sealBroken = false,
 }: {
-  color: PaperColor; children: React.ReactNode; href?: string; label: string; testId?: string;
-  stamp?: Stamp; postmark?: string; uid?: string;
+  color: PaperColor; children: React.ReactNode; href?: string; label?: string; testId?: string;
+  stamp?: Stamp; postmark?: string; uid?: string; sealBroken?: boolean;
 }) {
   const body = (
     <div
@@ -152,8 +176,8 @@ export function Envelope({
       <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path d="M0 100L42 58M100 100L58 58" stroke="rgb(55 51 47 / .07)" strokeWidth=".5" vectorEffect="non-scaling-stroke" fill="none" />
       </svg>
-      <span className="absolute left-1/2 top-[34px] grid size-9 -translate-x-1/2 place-items-center rounded-full bg-terracota shadow-[0_1px_2px_rgb(84_62_40/.35),inset_0_-2px_3px_rgb(0_0_0/.12),inset_0_2px_2px_rgb(255_255_255/.2)]" aria-hidden="true">
-        <LogoMark size={20} className="opacity-90 [&_path]:stroke-[#fffdf7]" />
+      <span className="absolute left-1/2 top-[34px] -translate-x-1/2">
+        <WaxSeal size={36} broken={sealBroken} />
       </span>
       {stamp !== "ninguna" && <PostageStamp kind={stamp} size={34} uid={`env-${uid}`} className="absolute right-3 top-3" />}
       {postmark && <Postmark label={postmark} size={70} uid={uid} className="absolute right-1 top-[3.1rem] -rotate-6" />}
@@ -172,16 +196,28 @@ const DAY_FMT = new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", d
 
 export function SealedCard({ sealed, viewer }: { sealed: SealedNote; viewer: Viewer }) {
   const when = formatWhen(sealed.deliveredAt);
+  // eslint-disable-next-line react-hooks/purity -- hora del servidor para el primer pintado de la cuenta regresiva
+  const now = Date.now();
   return (
-    <Envelope
-      color={sealed.paperColor}
-      label={`Sorpresa de ${viewer.partner?.displayName ?? "tu persona"}. Se abre ${when}`}
-      testId="sealed-note"
-      postmark={DAY_FMT.format(new Date(sealed.deliveredAt)).replace(".", "")}
-      uid={sealed.id}
+    <LockedSurprise
+      unlockAt={sealed.deliveredAt}
+      now={now}
+      from={viewer.partner?.displayName ?? "tu persona"}
+      href={`/notica/${sealed.id}`}
+      whenLabel={when}
+      dateText={formatLongDate(sealed.deliveredAt)}
+      timeText={formatTime(sealed.deliveredAt)}
     >
-      <p className="font-serif text-[1.05rem] leading-snug text-ink">Una pequeña sorpresa te espera</p>
-      <p className="mt-1 text-[0.8125rem] text-ink-meta">Se abre {when}</p>
-    </Envelope>
+      <Envelope
+        color={sealed.paperColor}
+        testId="sealed-note"
+        postmark={DAY_FMT.format(new Date(sealed.deliveredAt)).replace(".", "")}
+        uid={sealed.id}
+      >
+        <p className="font-serif text-[1.05rem] leading-snug text-ink">Una pequeña sorpresa te espera</p>
+        <p className="mt-1 text-[0.8125rem] text-ink-meta">Se abre {when}</p>
+        <Countdown unlockAt={sealed.deliveredAt} now={now} className="mt-1 block text-[0.95rem] font-medium tabular-nums text-ink" />
+      </Envelope>
+    </LockedSurprise>
   );
 }

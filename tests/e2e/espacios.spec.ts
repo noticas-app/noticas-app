@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { noHorizontalOverflow, resetData, signIn, writeNote } from "./helpers";
+import { noHorizontalOverflow, openClosedNote, resetData, signIn, writeNote } from "./helpers";
 
 // La vista previa imita las reglas de la base; la autorización real
 // (invitaciones, aislamiento entre espacios) se prueba en `npm run test:db`.
@@ -164,7 +164,11 @@ test("con dos espacios, cada pantalla muestra solo el activo", async ({ browser 
   await writeNote(sam, "Hola desde el otro rinconcito.");
 
   await switchTo(laura, "Con Sam");
-  await expect(laura.getByText("Hola desde el otro rinconcito.")).toBeVisible();
+  // Llega cerrada y sin su texto: se reconoce por su dirección.
+  const card = laura.getByTestId("note-card").filter({ hasText: "Una notica doblada para ti" });
+  await expect(card).toBeVisible();
+  const fromSam = (await card.getAttribute("href"))!;
+  await expect(laura.getByText("Hola desde el otro rinconcito.")).toHaveCount(0);
   await expect(laura.getByText(/Vi este café|pensó en ti hace un ratico/)).toHaveCount(0);
   await laura.getByTestId("space-current").click();
   await expect(laura.getByTestId("space-option")).toHaveCount(2);
@@ -183,7 +187,7 @@ test("con dos espacios, cada pantalla muestra solo el activo", async ({ browser 
 
   await laura.goto("/inicio");
   await switchTo(laura, "Con Iván");
-  await expect(laura.getByText("Hola desde el otro rinconcito.")).toHaveCount(0);
+  await expect(laura.locator(`a[href="${fromSam}"]`)).toHaveCount(0);
   await laura.goto("/recuerdos");
   await expect(laura.getByTestId("memory-card")).toHaveCount(1);
 });
@@ -192,8 +196,9 @@ test("una notica de otro espacio no se abre bajo la persona equivocada", async (
   const { laura, sam } = await lauraWithTwoSpaces(browser);
   await writeNote(sam, "Esto es solo de Sam y Laura.");
   await switchTo(laura, "Con Sam");
-  await laura.getByText("Esto es solo de Sam y Laura.").click();
+  await laura.getByTestId("note-card").filter({ hasText: "Una notica doblada para ti" }).click();
   await laura.waitForURL(/\/notica\//);
+  await openClosedNote(laura);
   const noteUrl = new URL(laura.url()).pathname;
 
   await laura.goto("/inicio");

@@ -48,6 +48,7 @@ test('actualización: los perfiles comparten lecturas, nada figura editado y las
   assert.equal(profiles.length, 2);
   assert.ok(profiles.every((p) => p.share_reads === true), 'por defecto se comparte');
   assert.equal((await t.admin(`select count(*)::int as n from public.notes where edited_at is not null`))[0].n, 0);
+  assert.equal((await t.admin(`select count(*)::int as n from public.notes where opening_effect <> 'ninguno'`))[0].n, 0, 'lo de antes no gana efectos');
   const reads = await t.admin(`select shared from public.note_reads`);
   assert.deepEqual(reads, [{ shared: true }], 'las lecturas anteriores quedan marcadas como compartidas');
   // Con eso, quien escribió la notica ya ve que la abrieron.

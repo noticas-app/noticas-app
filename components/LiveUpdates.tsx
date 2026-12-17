@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { stayInSpaceAction } from "@/app/actions";
+import { serverTime, syncServerClock } from "@/lib/clock";
+import { UNLOCK_EVENT } from "@/lib/opening";
 import { getBrowserSupabase } from "@/lib/supabase/browser";
 import { useToast } from "./Toast";
 
@@ -14,6 +16,8 @@ type Props = {
   supabaseUrl: string;
   supabaseAnonKey: string;
   nextUnlockAt: string | null;
+  /** Hora del servidor al pintar, para no depender del reloj del teléfono. */
+  serverNow: number;
 };
 
 /**
@@ -21,7 +25,7 @@ type Props = {
  * RLS: una nota sellada no llega antes de su hora). En la vista previa
  * consulta una marca de versión cada 2 segundos.
  */
-export function LiveUpdates({ mode, userId, spaceId, supabaseUrl, supabaseAnonKey, nextUnlockAt }: Props) {
+export function LiveUpdates({ mode, userId, spaceId, supabaseUrl, supabaseAnonKey, nextUnlockAt, serverNow }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [staleFor, setStaleFor] = useState<string | null>(null);
@@ -49,21 +53,43 @@ export function LiveUpdates({ mode, userId, spaceId, supabaseUrl, supabaseAnonKe
     }
   }, [spaceId, router]);
 
+  // Al volver a la app o recuperar la conexión se pide todo de nuevo.
   useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    const onBack = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("online", onBack);
+    return () => {
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("online", onBack);
+    };
   }, [refresh]);
 
-  // Cuando llega la hora de una sorpresa, se vuelve a pedir el tablero.
+  useEffect(() => { syncServerClock(serverNow); }, [serverNow]);
+
+  // La cuenta regresiva llegó a cero. Cubre las sorpresas que aparecieron
+  // después de que el layout calculara `nextUnlockAt`.
+  useEffect(() => {
+    const onUnlock = () => { void refresh(); };
+    window.addEventListener(UNLOCK_EVENT, onUnlock);
+    return () => window.removeEventListener(UNLOCK_EVENT, onUnlock);
+  }, [refresh]);
+
+  // Cuando llega la hora de una sorpresa, se vuelve a pedir el tablero; si no
+  // se pudo, se intenta otra vez cada medio minuto.
   useEffect(() => {
     if (!nextUnlockAt) return;
-    const ms = new Date(nextUnlockAt).getTime() - Date.now() + 1500;
+    const ms = new Date(nextUnlockAt).getTime() - serverTime() + 1500;
     if (ms > 2 ** 31 - 1) return;
-    const t = setTimeout(async () => {
-      if (await refresh()) toast("Una pequeña sorpresa ya se puede abrir.");
-    }, Math.max(ms, 0));
-    return () => clearTimeout(t);
+    let t: ReturnType<typeof setTimeout>;
+    let alive = true;
+    const unlock = async () => {
+      const done = await refresh();
+      if (!alive) return;
+      if (done) toast("Una pequeña sorpresa ya se puede abrir.");
+      else t = setTimeout(unlock, 30_000);
+    };
+    t = setTimeout(unlock, Math.max(ms, 0));
+    return () => { alive = false; clearTimeout(t); };
   }, [nextUnlockAt, toast, refresh]);
 
   useEffect(() => {

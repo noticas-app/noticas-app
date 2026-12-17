@@ -4,6 +4,8 @@ export const INKS = ["grafito", "azul", "sepia", "bosque"] as const;
 export const STAMPS = ["ninguna", "cafe", "hoja", "luna", "sol", "pajaro", "montana"] as const;
 export const NOTE_KINDS = ["notica", "del_dia", "abre_cuando"] as const;
 export const REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
+/** Lo que pasa la primera vez que la otra persona abre la notica (lo elige quien escribe). */
+export const OPENING_EFFECTS = ["ninguno", "confeti", "escarcha", "petalos"] as const;
 
 export type PaperColor = (typeof PAPER_COLORS)[number];
 export type PaperStyle = (typeof PAPER_STYLES)[number];
@@ -11,6 +13,14 @@ export type NoteKind = (typeof NOTE_KINDS)[number];
 export type ReactionKind = (typeof REACTIONS)[number];
 export type Ink = (typeof INKS)[number];
 export type Stamp = (typeof STAMPS)[number];
+export type OpeningEffectKind = (typeof OPENING_EFFECTS)[number];
+
+export const OPENING_EFFECT_LABEL: Record<OpeningEffectKind, string> = {
+  ninguno: "Sin efecto",
+  confeti: "Confeti",
+  escarcha: "Escarcha",
+  petalos: "Pétalos",
+};
 
 export const INK_LABEL: Record<Ink, string> = {
   grafito: "Grafito",
@@ -108,6 +118,7 @@ export type NoteSummary = {
   paperStyle: PaperStyle;
   ink: Ink;
   stamp: Stamp;
+  openingEffect: OpeningEffectKind;
   signed: boolean;
   /** Copia de la firma al enviar (la pone la base de datos). */
   signaturePath: string | null;
@@ -193,6 +204,7 @@ export type NoteInput = {
   paperStyle: PaperStyle;
   ink: Ink;
   stamp: Stamp;
+  openingEffect: OpeningEffectKind;
   signed: boolean;
   kind: NoteKind;
   envelopeTitle: string | null;

@@ -9,6 +9,7 @@ import { saveNoteAction } from "@/app/actions";
 import { IconBack, IconClose, IconDraw, IconEye, IconLink, IconPhoto } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
 import { LinkField } from "@/components/LinkField";
+import { OpeningEffect } from "@/components/OpeningEffect";
 import { PostageStamp, Signature } from "@/components/illustrations";
 import { paperClass } from "@/components/paper";
 import { SignaturePad } from "@/components/SignaturePad";
@@ -19,8 +20,8 @@ import {
   bogotaLocalToIso, formatWhen, isoToBogotaInputs, presetToIso, SCHEDULE_LABEL, todayInBogota, type SchedulePreset,
 } from "@/lib/time";
 import {
-  INK_LABEL, INKS, PAPER_COLOR_LABEL, PAPER_COLORS, PAPER_STYLE_LABEL, PAPER_STYLES, STAMP_LABEL, STAMPS,
-  type Ink, type NoteKind, type PaperColor, type PaperStyle, type Stamp,
+  INK_LABEL, INKS, OPENING_EFFECT_LABEL, OPENING_EFFECTS, PAPER_COLOR_LABEL, PAPER_COLORS, PAPER_STYLE_LABEL, PAPER_STYLES, STAMP_LABEL, STAMPS,
+  type Ink, type NoteKind, type OpeningEffectKind, type PaperColor, type PaperStyle, type Stamp,
 } from "@/lib/types";
 import { isValidLink, linkProblem } from "@/lib/validation";
 import { DrawingPad } from "./DrawingPad";
@@ -32,6 +33,7 @@ export type EditorInitial = {
   paperStyle: PaperStyle;
   ink: Ink;
   stamp: Stamp;
+  openingEffect: OpeningEffectKind;
   signed: boolean;
   kind: NoteKind;
   envelopeTitle: string | null;
@@ -43,7 +45,7 @@ export type EditorInitial = {
 
 type Draft = {
   content: string; paperColor: PaperColor; paperStyle: PaperStyle; kind: NoteKind; ink: Ink; stamp: Stamp; signed: boolean;
-  envelopeTitle: string; musicUrl: string; preset: SchedulePreset | "fecha"; date: string; time: string;
+  openingEffect: OpeningEffectKind; envelopeTitle: string; musicUrl: string; preset: SchedulePreset | "fecha"; date: string; time: string;
 };
 
 const PLACEHOLDERS = ["¿Qué le quieres decir hoy?", "Escribe eso que tienes en mente…", "Un poquito de ti para alguien especial"];
@@ -97,6 +99,7 @@ export function NoteEditor({
     paperStyle: initial?.paperStyle ?? "postit",
     ink: initial?.ink ?? "grafito",
     stamp: initial?.stamp ?? "ninguna",
+    openingEffect: initial?.openingEffect ?? "ninguno",
     signed: initial?.signed ?? true,
     kind: initial?.kind ?? "notica",
     envelopeTitle: initial?.envelopeTitle ?? "",
@@ -117,6 +120,8 @@ export function NoteEditor({
   const [details, setDetails] = useState(Boolean(initial && (initial.ink !== "grafito" || initial.stamp !== "ninguna")));
   const [signing, setSigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Cada elección reproduce una muestra; el número reinicia la animación.
+  const [sample, setSample] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
@@ -179,6 +184,7 @@ export function NoteEditor({
       paperStyle: d.paperStyle,
       ink: d.ink,
       stamp: d.stamp,
+      openingEffect: d.openingEffect,
       signed: d.signed,
       kind: d.kind,
       envelopeTitle: d.kind === "abre_cuando" ? d.envelopeTitle : null,
@@ -244,7 +250,9 @@ export function NoteEditor({
 
       {parent && (
         <p className="border-l-0 text-[0.92rem] text-ink-soft">
-          Respondiendo a: <span className="italic">«{parent.excerpt}{parent.excerpt.length >= 120 ? "…" : ""}»</span>
+          {parent.excerpt
+            ? <>Respondiendo a: <span className="italic">«{parent.excerpt}{parent.excerpt.length >= 120 ? "…" : ""}»</span></>
+            : "Respondiendo a una notica que aún no abres."}
         </p>
       )}
 
@@ -375,6 +383,22 @@ export function NoteEditor({
         </fieldset>
 
         <Segmented legend="Estilo" value={d.paperStyle} options={PAPER_STYLES.map((s) => ({ value: s, label: PAPER_STYLE_LABEL[s] }))} onChange={(v) => { feel("papel"); set("paperStyle", v); }} />
+
+        <div>
+          <Segmented
+            legend="Al abrirla"
+            value={d.openingEffect}
+            options={OPENING_EFFECTS.map((e) => ({ value: e, label: OPENING_EFFECT_LABEL[e] }))}
+            onChange={(v) => { feel("tap"); set("openingEffect", v); setSample((n) => n + 1); }}
+          />
+          <p className="mt-2 text-[0.85rem] text-ink-soft">
+            {/* `reduce` solo se sabe en el navegador: cambia el texto después de elegir, nunca en el primer pintado. */}
+            {reduce && sample > 0 ? "Con menos movimiento aquí no se muestra la muestra." : "Se ve una sola vez, cuando la abre por primera vez."}
+          </p>
+          {sample > 0 && !reduce && d.openingEffect !== "ninguno" && (
+            <OpeningEffect key={sample} effect={d.openingEffect} onDone={() => setSample(0)} />
+          )}
+        </div>
 
         {/* Detallitos: tinta, estampilla y firma. Plegado para no volver el editor una herramienta de diseño. */}
         <div>

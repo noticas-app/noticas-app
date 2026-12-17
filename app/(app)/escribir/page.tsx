@@ -28,6 +28,7 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
       paperStyle: note.paperStyle,
       ink: note.ink,
       stamp: note.stamp,
+      openingEffect: note.openingEffect,
       signed: note.signed,
       kind: note.kind,
       envelopeTitle: note.envelopeTitle,
@@ -43,7 +44,7 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
     if (p) parent = { id: p.id, excerpt: p.content.slice(0, 120) };
   } else if (sp.tipo === "abre_cuando" || sp.tipo === "del_dia") {
     initial = {
-      id: null, content: "", paperColor: sp.tipo === "abre_cuando" ? "lavanda" : "rosa", paperStyle: sp.tipo === "abre_cuando" ? "carta" : "postit", ink: "grafito", stamp: "ninguna", signed: true, kind: sp.tipo,
+      id: null, content: "", paperColor: sp.tipo === "abre_cuando" ? "lavanda" : "rosa", paperStyle: sp.tipo === "abre_cuando" ? "carta" : "postit", ink: "grafito", stamp: "ninguna", openingEffect: "ninguno", signed: true, kind: sp.tipo,
       envelopeTitle: null, musicUrl: null, scheduledAt: null, parentNoteId: null, status: "draft",
     };
   }

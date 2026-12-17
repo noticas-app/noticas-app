@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newSession, resetData, signIn, tomorrowBogota, writeNote } from "./helpers";
+import { newSession, openClosedNote, resetData, signIn, tomorrowBogota, writeNote } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await resetData(page);
@@ -44,10 +44,10 @@ test("4 y 5. crear una nota y recibirla en tiempo real en otra sesión", async (
   await writeNote(ivan.page, "Te dejé una canción en la mesa.");
   await expect(ivan.page.getByText("Un poquito de ti acaba de llegar a su rinconcito")).toBeVisible();
 
-  // Sin recargar: la otra sesión se actualiza sola.
-  await expect(laura.page.getByText("Te dejé una canción en la mesa.")).toBeVisible({ timeout: 8000 });
-  await expect(laura.page.getByText("Te dejaron una notica", { exact: true })).toBeVisible();
-  expect(await laura.page.getByTestId("note-card").count()).toBe(before + 1);
+  // Sin recargar: la otra sesión se actualiza sola. Llega cerrada, sin su texto.
+  await expect(laura.page.getByText("Te dejaron una notica", { exact: true })).toBeVisible({ timeout: 8000 });
+  await expect(laura.page.getByTestId("note-card")).toHaveCount(before + 1);
+  await expect(laura.page.getByText("Te dejé una canción en la mesa.")).toHaveCount(0);
   await ivan.ctx.close();
   await laura.ctx.close();
 });
@@ -66,6 +66,7 @@ test("6 y 7. editar una nota propia; rechazar la edición de una ajena", async (
 
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByTestId("note-sheet")).toContainText("Versión corregida");
   await expect(laura.page.getByTestId("edit-note")).toHaveCount(0);
   const res = await laura.page.goto(`/escribir?editar=${id}`);
@@ -80,6 +81,7 @@ test("8. reacciones: quien recibe reacciona y quien escribió lo ve, sin contado
   const id = await lastSentId(ivan.page);
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await laura.page.getByTestId("react-abrazo").click();
   await expect(laura.page.getByTestId("react-abrazo")).toHaveAttribute("aria-pressed", "true");
   await ivan.page.goto(`/notica/${id}`);
@@ -95,6 +97,7 @@ test("9. favoritos privados", async ({ browser }) => {
   const id = await lastSentId(ivan.page);
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await laura.page.getByTestId("favorite").click();
   await laura.page.goto("/guardadas");
   await expect(laura.page.getByText("Para guardar cerquita")).toBeVisible();
@@ -137,6 +140,7 @@ test("12. adjuntar una foto y verla del otro lado", async ({ browser }) => {
 
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByAltText("Foto adjunta")).toBeVisible();
   await ivan.ctx.close();
   await laura.ctx.close();

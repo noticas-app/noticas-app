@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { newSession, noHorizontalOverflow, resetData, signIn } from "./helpers";
+import { newSession, noHorizontalOverflow, openClosedNote, resetData, signIn } from "./helpers";
 
 /**
  * Fase 2: papelería, firma, vales y sensaciones. La autorización de firma y
@@ -71,7 +71,9 @@ test("23. tinta, estampilla y firma dibujada viajan con la notica", async ({ bro
 
   const laura = await newSession(browser, "laura");
   await laura.page.goto("/noticas");
-  await laura.page.getByTestId("note-card").filter({ hasText: "paraguas" }).first().click();
+  // La recién llegada está primero en la lista, cerrada y sin su texto.
+  await laura.page.getByTestId("note-card").first().click();
+  await openClosedNote(laura.page);
   const sheet = laura.page.getByTestId("note-sheet");
   await expect(sheet).toContainText("paraguas");
   await expect(laura.page.locator(".ink-azul").filter({ hasText: "paraguas" }).first()).toBeVisible();

@@ -33,6 +33,24 @@ export async function writeNote(page: Page, text: string, opts: { schedule?: { d
   await page.waitForURL("**/inicio");
 }
 
+/** Primera apertura de la notica recibida que está cerrada en pantalla (sello, doblez o sobre). */
+export async function openClosedNote(page: Page) {
+  await expect(async () => {
+    const button = page.getByTestId("closed-note").getByRole("button");
+    // Antes de hidratar el toque se pierde: se insiste hasta que abra.
+    if (await button.isVisible()) await button.click({ timeout: 1000 });
+    await expect(page.getByTestId("note-sheet")).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 15_000 });
+}
+
+/** Laura abre la cartica sellada de ejemplo: desde ahí su texto y su canción vuelven a verse en las listas. */
+export async function openSealedLetter(page: Page) {
+  await page.goto("/noticas?ver=recibidas");
+  await page.getByTestId("note-card").filter({ hasText: "Una carta sellada para ti" }).click();
+  await page.waitForURL(/\/notica\//);
+  await openClosedNote(page);
+}
+
 export async function noHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "desbordamiento horizontal").toBeLessThanOrEqual(0);

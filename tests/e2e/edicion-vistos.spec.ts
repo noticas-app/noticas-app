@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { newSession, noHorizontalOverflow, resetData, writeNote } from "./helpers";
+import { newSession, noHorizontalOverflow, openClosedNote, resetData, writeNote } from "./helpers";
 
 // Editar una notica ya entregada y el visto discreto para quien la escribió.
 // Las reglas (quién puede, columnas, privacidad) se imponen en la base y se
@@ -109,6 +109,7 @@ test("editar: validación en el sitio, cancelar no cambia nada y guardar deja la
   // La otra persona la ve igual, con la marca apenas visible y sin poder editar.
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByTestId("note-sheet")).toContainText("Versión corregida");
   await expect(laura.page.getByTestId("edited-mark")).toContainText("editada");
   await expect(laura.page.getByTestId("edited-mark")).toHaveAttribute("title", EDITED);
@@ -168,6 +169,7 @@ test("visto: «enviada» hasta que la otra persona abre; después «vista» con 
   const id = await newestSentId(ivan.page);
   await expect(ivan.page.getByTestId("read-receipt")).toHaveAttribute("data-state", "sent");
   await laura.page.goto(`/notica/${id}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByTestId("note-sheet")).toContainText("Una notica para ver si llega");
   await expect(laura.page.getByTestId("read-receipt")).toHaveCount(0);
 
@@ -224,8 +226,10 @@ test("visto: quien apaga «Que vean cuando leo» ni ve ni es visto", async ({ br
   const toLaura = await newestSentId(ivan.page);
   const toIvan = await newestSentId(laura.page);
   await laura.page.goto(`/notica/${toLaura}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByTestId("note-sheet")).toContainText("De Iván para Laura");
   await ivan.page.goto(`/notica/${toIvan}`);
+  await openClosedNote(ivan.page);
   await expect(ivan.page.getByTestId("note-sheet")).toContainText("De Laura para Iván");
   // Esperamos a que las dos lecturas queden guardadas antes de mirar el visto.
   await expectOpened(laura.page, "De Iván para Laura");
@@ -250,6 +254,7 @@ test("visto: quien apaga «Que vean cuando leo» ni ve ni es visto", async ({ br
   await writeNote(ivan.page, "Otra de Iván para Laura");
   const later = await newestSentId(ivan.page);
   await laura.page.goto(`/notica/${later}`);
+  await openClosedNote(laura.page);
   await expect(laura.page.getByTestId("note-sheet")).toContainText("Otra de Iván para Laura");
   await expectOpened(laura.page, "Otra de Iván para Laura");
   await ivan.page.goto(`/notica/${later}`);

@@ -77,13 +77,12 @@ export async function archiveNoteAction(id: string, archived: boolean) {
   return run(async () => { await (await getRepo()).setArchived(uuid.parse(id), Boolean(archived)); return {}; });
 }
 
-export async function markReadAction(id: string) {
-  try {
-    await (await getRepo()).markRead(uuid.parse(id));
-    revalidatePath("/", "layout");
-  } catch {
-    // Silencioso: marcar como leída nunca debe interrumpir la lectura.
-  }
+/**
+ * Abrir una notica recibida: guarda la lectura (ahí aparece el visto para quien
+ * la escribió) y la pantalla vuelve ya con el contenido.
+ */
+export async function openNoteAction(id: string) {
+  return run(async () => { await (await getRepo()).markRead(uuid.parse(id)); return {}; }, "No pudimos abrirla. Inténtalo nuevamente.");
 }
 
 export async function reactAction(id: string, reaction: string | null) {

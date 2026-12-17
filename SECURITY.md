@@ -43,13 +43,20 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 - Editar: quien escribió una notica puede cambiar su texto y su enlace después de entregada; el trigger rechaza cambiar cualquier otra columna de una notica entregada. `edited_at` solo lo pone la base (el cliente no tiene permiso de UPDATE sobre esa columna) y la otra persona ve una marca «editada». En un espacio en pausa no se edita (`guard_paused_space`).
 - Reacciones: solo el destinatario, una por nota.
 - Recuerdos y planes: los dos miembros del espacio.
-- Exportación (`export_my_data`) con `security invoker`: obedece la RLS.
+- Exportación (`export_my_data`) con `security invoker`: obedece la RLS. Lo recibido que todavía no se ha abierto sale sin texto, enlace ni firma.
+- Efecto de apertura (`notes.opening_effect`): lista cerrada por `check`; una notica entregada no lo cambia.
 
 - Firma: solo la persona edita la suya (`profiles.signature_path`, con `check` de formato y largo). La copia que lleva cada notica la pone un trigger `SECURITY DEFINER` al enviar; el valor que mande el cliente se ignora.
 - Vales: los ven quien regala y quien recibe. Solo quien recibe puede cambiar `status` (y solo esa columna), una vez. Quien regala puede retirarlo mientras no se haya usado. Límite de 20 por hora.
 - Unirse: el formulario envía el código que se estaba mostrando y el servidor lo vuelve a validar; abrir otro enlace en otra pestaña no cambia a qué espacio se entra.
 
-**Verificado:** 73 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; `note_reads` ilegible para el cliente y el visto solo por `note_read_status` (solo la autora, solo si ambas personas lo comparten, y la hora y el permiso de cada lectura los fija la base al leer); edición de una notica entregada limitada a texto y enlace, con `edited_at` fijado por el servidor y bloqueada en pausa; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 24 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron).
+**Verificado:** 78 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; `note_reads` ilegible para el cliente y el visto solo por `note_read_status` (solo la autora, solo si ambas personas lo comparten, y la hora y el permiso de cada lectura los fija la base al leer); edición de una notica entregada limitada a texto y enlace, con `edited_at` fijado por el servidor y bloqueada en pausa; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 60 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron, noticas sin abrir).
+
+## Noticas recibidas sin abrir
+
+Hasta que la persona la abre, el servidor de la app no le envía el texto, el enlace, la firma ni las fotos, en ninguna pantalla. Sí envía lo que hace falta para dibujarla cerrada: quién la dejó, cuándo, papel, color, estampilla, efecto y, en los sobres, el título.
+
+**Es una sorpresa, no un control de acceso.** A diferencia de las programadas, una notica ya entregada **sí** la puede leer su destinatario según la RLS. Con conocimientos técnicos y su propia sesión podría consultarla directo a la API de Supabase, y los avisos de Realtime (`postgres_changes`) llevan la fila completa a su navegador aunque la app no la muestre. Ninguna de las dos cosas marca la notica como vista.
 
 ## Pausa y borrado
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INKS, STAMPS, NOTE_KINDS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
+import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
 import { isMusicUrl, linkProblem } from "./link";
 
 // Quita caracteres de control (salvo saltos de línea y tabulaciones),
@@ -58,6 +58,7 @@ export const noteInputSchema = z
     paperStyle: z.enum(PAPER_STYLES),
     ink: z.enum(INKS).default("grafito"),
     stamp: z.enum(STAMPS).default("ninguna"),
+    openingEffect: z.enum(OPENING_EFFECTS).default("ninguno"),
     signed: z.boolean().default(true),
     kind: z.enum(NOTE_KINDS),
     envelopeTitle: optionalText(80),

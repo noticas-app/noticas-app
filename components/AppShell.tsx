@@ -99,7 +99,7 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
         <p className="mt-auto max-w-[11rem] font-serif text-[0.95rem] italic leading-snug text-ink-soft">Un poquito de nosotros.</p>
       </aside>
 
-      <main id="contenido" className={`mx-auto w-full max-w-[64rem] px-5 pt-[calc(1.25rem+env(safe-area-inset-top,0px))] sm:px-8 lg:px-12 lg:pt-10 ${writing ? "pb-10" : "pb-[calc(7.5rem+var(--safe-bottom))] lg:pb-16"}`}>
+      <main id="contenido" tabIndex={-1} className={`mx-auto outline-none w-full max-w-[64rem] px-5 pt-[calc(1.25rem+env(safe-area-inset-top,0px))] sm:px-8 lg:px-12 lg:pt-10 ${writing ? "pb-10" : "pb-[calc(7.5rem+var(--safe-bottom))] lg:pb-16"}`}>
         {preview && (
           <p className="mb-5 w-fit rounded-full border border-dashed border-ink/35 px-3 py-0.5 text-[0.72rem] text-ink-soft" role="note" data-testid="preview-ribbon">
             Vista previa con datos de ejemplo

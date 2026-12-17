@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
+import { isClosed, sealUnopened } from "../opening";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
@@ -76,7 +77,7 @@ function note(p: Partial<PNote> & Pick<PNote, "authorId" | "recipientId" | "cont
   const created = p.createdAt ?? ago(1);
   return {
     id: crypto.randomUUID(), spaceId: SPACE_ID, paperColor: "mantequilla", paperStyle: "postit", kind: "notica",
-    ink: "grafito", stamp: "ninguna", signed: true, signaturePath: null,
+    ink: "grafito", stamp: "ninguna", openingEffect: "ninguno", signed: true, signaturePath: null,
     envelopeTitle: null, musicUrl: null, status: "sent", scheduledAt: null, deliveredAt: created,
     updatedAt: created, editedAt: null, archived: false, parentNoteId: null, ...p, createdAt: created,
   };
@@ -105,13 +106,13 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const a = note({ authorId: I, recipientId: L, content: "Vi este café en la esquina de la 45 y me acordé de ti. ¿Vamos el sábado?", paperColor: "mantequilla", stamp: "cafe", signaturePath: DEMO_SIGNATURE, createdAt: ago(50) });
   const b = note({ authorId: L, recipientId: I, content: "Gracias por acompañarme hoy. Me hizo bien caminar contigo.", paperColor: "salvia", paperStyle: "tarjeta", createdAt: ago(30), parentNoteId: a.id });
   const c = note({
-    authorId: I, recipientId: L, paperColor: "crema", paperStyle: "carta", ink: "azul", stamp: "montana", signaturePath: DEMO_SIGNATURE, createdAt: ago(20),
+    authorId: I, recipientId: L, paperColor: "crema", paperStyle: "carta", ink: "azul", stamp: "montana", openingEffect: "petalos", signaturePath: DEMO_SIGNATURE, createdAt: ago(20),
     content:
       "Hoy estuve pensando en lo bonito que es conocer a alguien sin afán. Me gusta que hablemos de todo y de nada, que nos riamos de bobadas y que a veces no haga falta decir mucho.\n\nNo sé bien cómo terminar esta cartica, así que solo te dejo esto: me alegra que existas por aquí cerca.",
     musicUrl: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
   });
-  const d = note({ authorId: I, recipientId: L, content: "Que te vaya muy bien en la presentación. Vas a estar increíble.", paperColor: "rosa", kind: "del_dia", ink: "sepia", signaturePath: DEMO_SIGNATURE, createdAt: ago(3) });
-  const e = note({ authorId: I, recipientId: L, content: "Respira. Todo va a salir bien, y si no, aquí estoy para un café.", paperColor: "lavanda", kind: "abre_cuando", envelopeTitle: "Cuando tengas un día difícil", createdAt: ago(26) });
+  const d = note({ authorId: I, recipientId: L, content: "Que te vaya muy bien en la presentación. Vas a estar increíble.", paperColor: "rosa", kind: "del_dia", ink: "sepia", openingEffect: "confeti",signaturePath: DEMO_SIGNATURE, createdAt: ago(3) });
+  const e = note({ authorId: I, recipientId: L, content: "Respira. Todo va a salir bien, y si no, aquí estoy para un café.", paperColor: "lavanda", kind: "abre_cuando", envelopeTitle: "Cuando tengas un día difícil", openingEffect: "escarcha", createdAt: ago(26) });
   const f = note({ authorId: L, recipientId: I, content: "Me gustó la canción que me pasaste. La he puesto tres veces.", paperColor: "crema", paperStyle: "cuaderno", ink: "bosque", createdAt: ago(5) });
   const sealedAt = new Date(Date.now() + 9 * 3600e3).toISOString();
   const sealed = note({ authorId: I, recipientId: L, content: "Buenos días. Que hoy sea un día suavecito.", paperColor: "salvia", scheduledAt: sealedAt, deliveredAt: sealedAt, createdAt: ago(1) });
@@ -421,14 +422,14 @@ export class PreviewRepo implements Repo {
 
   private decorate(n: PNote, me: string): NoteSummary {
     const s = store();
-    return {
+    return sealUnopened({
       ...n,
       isRead: n.authorId === me || s.reads.has(`${n.id}:${me}`),
       readAt: this.seenAt(n, me),
       isFavorite: s.favs.has(`${n.id}:${me}`),
       reaction: s.reactions.get(n.id) ?? null,
       hasAttachments: s.attachments.some((a) => a.noteId === n.id),
-    };
+    }, me);
   }
 
   async listReceived({ limit = 60 } = {}) {
@@ -467,10 +468,12 @@ export class PreviewRepo implements Repo {
     const n = store().notes.find((x) => x.id === id && x.spaceId === spaceId);
     if (!n || !this.canSee(n, me)) return null;
     const parent = n.parentNoteId ? store().notes.find((x) => x.id === n.parentNoteId && x.spaceId === spaceId) : null;
+    const summary = this.decorate(n, me);
     return {
-      ...this.decorate(n, me),
-      attachments: store().attachments.filter((a) => a.noteId === id).map((a) => ({ id: a.id, type: a.type, url: a.url })),
-      parent: parent && this.canSee(parent, me) ? { id: parent.id, excerpt: parent.content.slice(0, 140) } : null,
+      ...summary,
+      attachments: isClosed(summary, me) ? [] : store().attachments.filter((a) => a.noteId === id).map((a) => ({ id: a.id, type: a.type, url: a.url })),
+      // La notica a la que responde puede ser una que quien mira aún no abre.
+      parent: parent && this.canSee(parent, me) ? { id: parent.id, excerpt: this.decorate(parent, me).content.slice(0, 140) } : null,
     };
   }
 
@@ -502,13 +505,14 @@ export class PreviewRepo implements Repo {
       if (alreadyDelivered && (
         target.paperColor !== input.paperColor || target.paperStyle !== input.paperStyle || target.kind !== input.kind
         || target.ink !== input.ink || target.stamp !== input.stamp || target.signed !== input.signed
+        || target.openingEffect !== input.openingEffect
         || target.envelopeTitle !== (input.kind === "abre_cuando" ? input.envelopeTitle : null)
         || target.parentNoteId !== input.parentNoteId
       )) throw new RepoError("delivered", DELIVERED_LOCKED);
       if (alreadyDelivered && (target.content !== input.content || target.musicUrl !== input.musicUrl)) target.editedAt = now.toISOString();
       Object.assign(target, {
         content: input.content, paperColor: input.paperColor, paperStyle: input.paperStyle, kind: input.kind,
-        ink: input.ink, stamp: input.stamp, signed: input.signed,
+        ink: input.ink, stamp: input.stamp, openingEffect: input.openingEffect, signed: input.signed,
         envelopeTitle: input.kind === "abre_cuando" ? input.envelopeTitle : null, musicUrl: input.musicUrl,
         updatedAt: now.toISOString(),
       });
@@ -524,7 +528,7 @@ export class PreviewRepo implements Repo {
       n = note({
         spaceId, authorId: me, recipientId: partner, content: input.content, paperColor: input.paperColor,
         paperStyle: input.paperStyle, kind: input.kind, envelopeTitle: input.kind === "abre_cuando" ? input.envelopeTitle : null,
-        ink: input.ink, stamp: input.stamp, signed: input.signed,
+        ink: input.ink, stamp: input.stamp, openingEffect: input.openingEffect, signed: input.signed,
         signaturePath: input.send && input.signed ? s.profiles[me].signaturePath : null,
         musicUrl: input.musicUrl, scheduledAt: input.scheduledAt, parentNoteId: input.parentNoteId,
         status: input.send ? "sent" : "draft", deliveredAt: deliver, createdAt: now.toISOString(),
@@ -752,7 +756,15 @@ export class PreviewRepo implements Repo {
       space_id: spaceId,
       profile: { id: me, ...s.profiles[me] },
       notes_written: here.filter((n) => n.authorId === me),
-      notes_received: here.filter((n) => n.recipientId === me && this.canSee(n, me)),
+      // Como export_my_data(): lo que aún no abre sale sin texto, enlace ni firma.
+      notes_received: here.filter((n) => n.recipientId === me && this.canSee(n, me)).map((n) => {
+        if (s.reads.has(`${n.id}:${me}`)) return n;
+        const closed: Partial<PNote> = { ...n };
+        delete closed.content;
+        delete closed.musicUrl;
+        delete closed.signaturePath;
+        return closed;
+      }),
       favorites: [...s.favs].filter((k) => k.endsWith(me)).map((k) => k.split(":")[0]).filter((id) => ids.has(id)),
       memories: s.memories.filter((m) => m.spaceId === spaceId && m.createdBy === me),
       plans: s.plans.filter((p) => p.spaceId === spaceId && p.createdBy === me),
