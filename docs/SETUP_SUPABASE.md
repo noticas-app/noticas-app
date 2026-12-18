@@ -4,7 +4,7 @@ Tiempo aproximado: 20 minutos. Todo se hace una sola vez.
 
 ## 1. Crear el proyecto
 
-1. En https://supabase.com/dashboard crea un proyecto. Región sugerida: la más cercana a Colombia disponible (por ejemplo `us-east-1`).
+1. En https://supabase.com/dashboard crea un proyecto. Región sugerida: `us-east-2` (Ohio), la que corresponde a la región de funciones de Vercel en `vercel.json` (`cle1`). Si eliges otra, cambia `regions` para que coincidan.
 2. Guarda la contraseña de la base en tu gestor de contraseñas.
 3. Copia a tu `.env.local` (ver `.env.example`) estos tres datos. Los dos últimos están en **Settings → API Keys**:
 

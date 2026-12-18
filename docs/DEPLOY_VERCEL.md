@@ -20,6 +20,7 @@
 5. En Supabase → **Authentication → URL Configuration**, pon la URL final como `Site URL` y agrega `https://TU-APP.vercel.app/auth/callback` en `Redirect URLs` (ver `docs/SETUP_SUPABASE.md`, sección 4).
 6. Si usas un dominio propio, agrégalo en Vercel → Domains. Web Push en iPhone necesita HTTPS (Vercel lo da).
 7. Tareas programadas: la purga diaria ya está en `vercel.json` (revisa **Settings → Cron Jobs**). Los avisos de sorpresas se configuran aparte. Ver `docs/SETUP_SUPABASE.md`, paso 8.
+8. Región: `vercel.json` fija las funciones en `cle1` (Cleveland), junto a la base en `us-east-2` (Ohio). Cada pantalla hace varias consultas seguidas, así que la distancia entre ambas se nota. Si tu proyecto de Supabase está en otra región, cambia `regions`.
 
 ## Después de publicar
 
