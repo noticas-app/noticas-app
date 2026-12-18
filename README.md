@@ -47,7 +47,7 @@ La vista previa usa datos de ejemplo en memoria y botones para entrar como Iván
 | `npm run typecheck` / `npm run lint` | TypeScript estricto y ESLint |
 | `npm run test:unit` | Pruebas del servidor con un cliente falso, sin Supabase |
 | `npm run test:db` | Pruebas de autorización contra PostgreSQL (`DATABASE_ADMIN_URL`) |
-| `npm run test:e2e` | Playwright (levanta `next start` en modo vista previa; compila antes con `build:preview`) |
+| `npm run test:e2e` | Playwright (compila y levanta la app en modo vista previa, con las variables de Supabase vacías; deja esa compilación en `.next`) |
 | `node scripts/generate-vapid.mjs` | Claves para notificaciones push |
 | `node --env-file=.env.local scripts/setup-space.mjs …` | Opcional: crea dos cuentas y su espacio |
 

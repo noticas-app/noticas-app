@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "dev:preview": "NOTICAS_PREVIEW=1 next dev",
-    "build:preview": "NOTICAS_PREVIEW=1 next build",
+    "build:preview": "node scripts/build-preview.mjs",
     "typecheck": "tsc --noEmit",
     "test:db": "node --test --test-reporter=spec supabase/tests/rls.test.mjs supabase/tests/limits.test.mjs supabase/tests/upgrade.test.mjs supabase/tests/pause.test.mjs supabase/tests/opening.test.mjs",
     "test:unit": "node --test --test-reporter=spec tests/unit/app.test.mjs",

@@ -27,11 +27,20 @@ export default defineConfig({
       ? [{ name: "webkit-mobile", use: { ...devices["iPhone 13"] } }]
       : []),
   ],
+  // Seguridad: la suite escribe y borra datos, y nunca debe llegar a un Supabase
+  // real. Las variables vacías ganan a `.env.local` (Next no pisa las que ya
+  // existen). Las NEXT_PUBLIC_ se fijan al compilar, así que la suite compila su
+  // propia versión, y no reutiliza un servidor que pudo arrancar de otra forma.
   webServer: {
-    command: `next start -p ${PORT}`,
+    command: `next build && next start -p ${PORT}`,
     url: `http://localhost:${PORT}`,
-    reuseExistingServer: true,
-    env: { NOTICAS_PREVIEW: "1" },
-    timeout: 60_000,
+    reuseExistingServer: false,
+    env: {
+      NOTICAS_PREVIEW: "1",
+      NEXT_PUBLIC_SUPABASE_URL: "",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+      SUPABASE_SERVICE_ROLE_KEY: "",
+    },
+    timeout: 240_000,
   },
 });
