@@ -6,6 +6,7 @@ import { linkMarkKind } from "@/lib/link";
 import { isClosed } from "@/lib/opening";
 import { readReceipt, receiptLabel } from "@/lib/receipts";
 import { Countdown, LockedSurprise } from "./Countdown";
+import { LinkPending } from "./LinkPending";
 import { ReadReceipt } from "./ReadReceipt";
 import { LINK_CARD_LABEL, LinkMark } from "./LinkMark";
 import { PostageStamp, Postmark } from "./illustrations";
@@ -121,6 +122,7 @@ export function NoteCard({
           </footer>
         </article>
       </ViewTransition>
+      <LinkPending />
     </Link>
   );
 }
@@ -188,6 +190,7 @@ export function Envelope({
   return (
     <Link href={href} aria-label={label} className="press block" data-testid={testId}>
       {body}
+      <LinkPending />
     </Link>
   );
 }

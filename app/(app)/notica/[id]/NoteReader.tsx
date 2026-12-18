@@ -8,6 +8,7 @@ import { useEffect, useOptimistic, useRef, useState, useTransition, ViewTransiti
 import { archiveNoteAction, deleteNoteAction, favoriteAction, openNoteAction, reactAction } from "@/app/actions";
 import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash, ReactionIcon } from "@/components/icons";
 import { ClosedNote } from "@/components/ClosedNote";
+import { LinkPending } from "@/components/LinkPending";
 import { NoteSheet } from "@/components/NoteSheet";
 import { OpeningEffect } from "@/components/OpeningEffect";
 import { ReadReceipt } from "@/components/ReadReceipt";
@@ -318,6 +319,6 @@ function Action({ children, icon, href, onClick, pressed, testId, buttonRef }: {
   buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
   const cls = "press inline-flex min-h-11 items-center gap-2 rounded-full border border-ink/15 bg-paper/70 px-4 text-[0.92rem] hover:border-ink/35";
-  if (href) return <Link href={href} className={cls} data-testid={testId}>{icon} {children}</Link>;
+  if (href) return <Link href={href} className={cls} data-testid={testId}>{icon} {children}<LinkPending /></Link>;
   return <button ref={buttonRef} type="button" onClick={onClick} aria-pressed={pressed} className={cls} data-testid={testId}>{icon} {children}</button>;
 }

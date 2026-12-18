@@ -13,6 +13,8 @@ const STUBS = {
   './supabase/server': `export const createSupabaseAdminClient = () => globalThis.fake.client;`,
   '../push': `export const notifyUser = async (...a) => { globalThis.fake.pushes.push(['user', ...a]); };
     export const notifyOnce = async (...a) => { globalThis.fake.pushes.push(['once', ...a]); };`,
+  // Con `globalThis.fake.deferred` las tareas de after() esperan; sin él corren al momento.
+  'next/server': `export const after = (task) => { if (globalThis.fake.deferred) globalThis.fake.deferred.push(task); else task(); };`,
   '../space-cookies': `export const readActiveSpace = async () => globalThis.fake.cookie;`,
   './env': `export const isPreviewMode = () => false;`,
   // Como unstable_cache: guarda lo que sale bien y no guarda lo que lanza.
@@ -24,7 +26,7 @@ const STUBS = {
       store.set(key, value);
       return value;
     };`,
-  'web-push': `export const setVapidDetails = () => {};
+  'web-push': `export const setVapidDetails = () => { if (globalThis.fake.vapidError) throw new Error('vapid'); };
     export const sendNotification = async (sub, payload, options) => { globalThis.fake.sent.push({ endpoint: sub.endpoint, options }); };`,
 };
 
@@ -63,6 +65,7 @@ const { authorizedCron } = await import('../../lib/cron-auth.ts');
 const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
 const { formatRemaining } = await import('../../lib/time.ts');
+const { mustKeepOriginal } = await import('../../lib/shrink-image.ts');
 const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN, TIKTOK_EMBED_ORIGIN } = await import('../../lib/song.ts');
 const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
 const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok-short.ts');
@@ -265,6 +268,29 @@ test('repo: las reacciones avisan por la marca de una sola vez', async () => {
   assert.ok(globalThis.fake.pushes.every((p) => p[0] === 'once' && p[1] === 'reaction_notified_at'));
 });
 
+test('repo: los avisos push salen después de responder, no durante la acción', async () => {
+  const client = world();
+  client.tables.vouchers.push(mine({ id: 'vale-b', space_id: B }));
+  globalThis.fake.deferred = [];
+  const repo = await SupabaseRepo.create();
+  client.tables.notes.push(mine({ id: 'borrador', space_id: B, status: 'draft', delivered_at: null }));
+  // La base fija delivered_at al enviar; aquí lo hace el cambio de estado.
+  const originalFrom = client.from;
+  client.from = (table) => {
+    if (table === 'notes') client.tables.notes.filter((n) => n.status === 'sent' && !n.delivered_at).forEach((n) => { n.delivered_at = '2020-01-01T00:00:00Z'; });
+    return originalFrom(table);
+  };
+  await repo.saveNote({ ...draft, spaceId: B, id: 'borrador', send: true }, []);
+  await repo.setReaction('nota-b', 'beso');
+  await repo.sendNudge(B);
+  await repo.giveVoucher(B, { title: 'x' });
+  await repo.useVoucher('vale-b');
+  assert.deepEqual(globalThis.fake.pushes, [], 'nada se envía antes de responder');
+  for (const task of globalThis.fake.deferred) await task();
+  assert.deepEqual(globalThis.fake.pushes.map((p) => (p[0] === 'once' ? [p[2], p[3]] : [p[1], p[2]])),
+    [['bea', 'new_notes'], ['bea', 'reactions'], ['bea', 'thinking_of_you'], ['bea', 'voucher'], ['bea', 'voucher_used']]);
+});
+
 /** Una recibida sin abrir, con de todo, y una mía que responde a ella. */
 function closedWorld() {
   const client = world();
@@ -362,6 +388,14 @@ function pushWorld({ member = true, paused = false } = {}) {
   globalThis.fake = { client, pushes: [], sent: [] };
   return client;
 }
+
+// Va antes que los demás envíos: `configure()` solo recuerda el éxito.
+test('push: unas claves VAPID inválidas no rompen la petición', async () => {
+  pushWorld();
+  globalThis.fake.vapidError = true;
+  await notifyUser('ana', 'new_notes', { spaceId: A });
+  assert.deepEqual(globalThis.fake.sent, []);
+});
 
 test('push: solo a servicios conocidos, con tiempo límite, y descarta lo demás', async () => {
   const client = pushWorld();
@@ -1365,4 +1399,25 @@ test('enlace: la ruta se muestra tal como está guardada, sin decodificar ni car
   assert.equal(describeLink('https://ejemplo.com/‮abc'), null);
   // Sin decodificar también quiere decir sin romper: se recorta lo largo.
   assert.ok(path(`https://ejemplo.com/${'%E2%80%AE'.repeat(30)}`).length <= 24);
+});
+
+test('foto: GIF, APNG y WebP animado se envían tal cual; lo fijo se puede reducir', () => {
+  const bytes = (...parts) => new Uint8Array(Buffer.concat(parts.map((p) => Buffer.from(p))));
+  const zeros = (n) => new Array(n).fill(0);
+  // Trozo PNG: longitud, tipo, datos y CRC (que aquí no se revisa).
+  const chunk = (type, size) => bytes([0, 0, 0, size], type, zeros(size + 4));
+  const png = (...chunks) => bytes([0x89], 'PNG', [13, 10, 26, 10], ...chunks);
+  const webp = (kind, flags) => bytes('RIFF', zeros(4), 'WEBP', kind, [10, 0, 0, 0, flags], zeros(9));
+
+  assert.equal(mustKeepOriginal(bytes('GIF89a', zeros(8))), true);
+  assert.equal(mustKeepOriginal(png(chunk('IHDR', 13), chunk('acTL', 8), chunk('IDAT', 4))), true);
+  assert.equal(mustKeepOriginal(webp('VP8X', 0x12)), true, 'WebP animado y con transparencia');
+
+  assert.equal(mustKeepOriginal(png(chunk('IHDR', 13), chunk('IDAT', 4))), false);
+  assert.equal(mustKeepOriginal(png(chunk('IHDR', 13), chunk('IDAT', 4), chunk('acTL', 8))), false, 'acTL tardío no anima');
+  assert.equal(mustKeepOriginal(webp('VP8X', 0x10)), false, 'WebP fijo con transparencia');
+  assert.equal(mustKeepOriginal(webp('VP8 ', 0x02)), false);
+  assert.equal(mustKeepOriginal(bytes([0xff, 0xd8, 0xff, 0xe0], zeros(8))), false);
+  assert.equal(mustKeepOriginal(bytes([0x89], 'PNG')), false, 'cortado');
+  assert.equal(mustKeepOriginal(new Uint8Array()), false);
 });

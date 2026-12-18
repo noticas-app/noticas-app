@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { after } from "next/server";
 import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
 import { notifyOnce, notifyUser } from "../push";
@@ -405,7 +406,8 @@ export class SupabaseRepo implements Repo {
       const { data } = await this.sb.from("notes").select("delivered_at").eq("id", id).single();
       deliveredAt = (data?.delivered_at as string) ?? null;
       if (!alreadyDelivered && deliveredAt && new Date(deliveredAt) <= new Date()) {
-        await notifyOnce("notified_at", v.partner.id, "new_notes", { spaceId: v.spaceId, noteId: id! });
+        const partnerId = v.partner.id;
+        after(() => notifyOnce("notified_at", partnerId, "new_notes", { spaceId: v.spaceId, noteId: id! }));
       }
     }
     return { id: id!, deliveredAt };
@@ -469,7 +471,8 @@ export class SupabaseRepo implements Repo {
     if (insertError) fail(insertError);
     const { error } = await this.sb.from("note_reactions").update({ reaction_type: reaction }).eq("note_id", id).eq("user_id", v.me.id);
     if (error) fail(error);
-    if (v.partner) await notifyOnce("reaction_notified_at", v.partner.id, "reactions", { spaceId: v.spaceId, noteId: id });
+    const partnerId = v.partner?.id;
+    if (partnerId) after(() => notifyOnce("reaction_notified_at", partnerId, "reactions", { spaceId: v.spaceId, noteId: id }));
   }
 
   async setFavorite(id: string, favorite: boolean) {
@@ -493,7 +496,8 @@ export class SupabaseRepo implements Repo {
     if (!v.partner) return;
     const { error } = await this.sb.from("nudges").insert({ space_id: v.spaceId, from_user: v.me.id, to_user: v.partner.id });
     if (error) fail(error);
-    await notifyUser(v.partner.id, "thinking_of_you", { spaceId: v.spaceId });
+    const partnerId = v.partner.id;
+    after(() => notifyUser(partnerId, "thinking_of_you", { spaceId: v.spaceId }));
   }
 
   async listMemories(): Promise<Memory[]> {
@@ -633,7 +637,8 @@ export class SupabaseRepo implements Repo {
       title: input.title, detail: input.detail, paper_color: input.paperColor, stamp: input.stamp,
     });
     if (error) fail(error, "No pudimos guardar el vale. Inténtalo nuevamente.");
-    void notifyUser(v.partner.id, "voucher", { spaceId: v.spaceId });
+    const partnerId = v.partner.id;
+    after(() => notifyUser(partnerId, "voucher", { spaceId: v.spaceId }));
   }
 
   async useVoucher(id: string) {
@@ -641,7 +646,8 @@ export class SupabaseRepo implements Repo {
     const { data, error } = await this.sb.from("vouchers").update({ status: "usado" }).eq("id", id).eq("space_id", v.spaceId).select("author_id").maybeSingle();
     if (error) fail(error);
     if (!data) throw new RepoError("not found", "Ese vale no es tuyo para usar.");
-    if (v.partner) void notifyUser(v.partner.id, "voucher_used", { spaceId: v.spaceId });
+    const partnerId = v.partner?.id;
+    if (partnerId) after(() => notifyUser(partnerId, "voucher_used", { spaceId: v.spaceId }));
   }
 
   async withdrawVoucher(id: string) {

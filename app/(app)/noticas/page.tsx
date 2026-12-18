@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { IlluBox, IlluEnvelope, IlluPencilNote } from "@/components/illustrations";
 import { IndexTabs } from "@/components/IndexTabs";
+import { LinkPending } from "@/components/LinkPending";
 import { NoteWall } from "@/components/NoteWall";
 import { Envelope } from "@/components/paper";
 import { ViewToggle } from "@/components/ViewToggle";
@@ -61,6 +62,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
       {tab === "sobres" && (
         <Link href="/escribir?tipo=abre_cuando" className="press w-fit rounded-full border border-ink/20 bg-paper px-4 py-2.5 text-[0.95rem] hover:border-ink/40">
           Dejar un sobre «Abre cuando…»
+          <LinkPending />
         </Link>
       )}
 
@@ -90,6 +92,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
               <Link href={`/escribir?borrador=${n.id}`} className={`paper p-${n.paperStyle} paper-${n.paperColor} press block min-h-32 p-5 opacity-90`} data-testid="draft-card">
                 <p className="print-text line-clamp-4 text-ink">{n.content || "Sin texto todavía"}</p>
                 <p className="meta mt-3 text-[0.8125rem]">Guardado {formatWhen(n.updatedAt)}</p>
+                <LinkPending />
               </Link>
             </li>
           ))}

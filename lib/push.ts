@@ -43,8 +43,10 @@ function configure() {
  * bajo la pareja de otro.
  */
 export async function notifyUser(userId: string, kind: PushKind, data: { spaceId: string; noteId?: string }) {
-  if (isPreviewMode() || !configure() || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
+  if (isPreviewMode() || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
   try {
+    // Inside the try: invalid VAPID values make web-push throw.
+    if (!configure()) return;
     const admin = createSupabaseAdminClient();
     // Nada sale si ya no es parte del espacio o si está en pausa (ante la duda, nada).
     const [member, paused] = await Promise.all([

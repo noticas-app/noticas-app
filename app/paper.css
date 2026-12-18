@@ -293,6 +293,10 @@ html[data-ambient] body {
 
 @keyframes gentle-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
 .loading-paper { animation: gentle-pulse 1.6s ease-in-out infinite; }
+/* The tapped link dims while its page loads (components/LinkPending.tsx).
+   `filter` on purpose: an animation or opacity here would fight the link's own
+   animations (.fresh) and transforms. Nothing moves, so reduced motion is fine. */
+a:has(> [data-link-pending]) { filter: opacity(0.6); }
 
 @keyframes stamp-in {
   from { opacity: 0; transform: scale(1.25) rotate(-20deg); }

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { feel } from "@/lib/feel";
 import { IconHome, IconMemories, IconNotes, IconPen, IconProfile } from "./icons";
+import { LinkPending } from "./LinkPending";
 import { Wordmark } from "./Logo";
 
 const NAV = [
@@ -73,6 +74,7 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
           className="press inline-flex items-center gap-2 self-start rounded-full bg-terracota-ink px-5 py-3 text-[0.95rem] font-medium text-paper shadow-[0_8px_18px_-10px_rgb(139_79_60/.8)] hover:bg-[#7a4433]"
         >
           <IconPen size={20} /> Dejar una notica
+          <LinkPending />
         </Link>
         <nav aria-label="Principal">
           <ul className="flex flex-col gap-1">
@@ -125,6 +127,7 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
               >
                 <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[22%] bg-black/[.035]" />
                 <IconPen size={24} />
+                <LinkPending />
               </Link>
             </li>
             {NAV.slice(2).map((item) => <NavItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}

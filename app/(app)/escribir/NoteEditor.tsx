@@ -14,6 +14,7 @@ import { PostageStamp, Signature } from "@/components/illustrations";
 import { paperClass } from "@/components/paper";
 import { SignaturePad } from "@/components/SignaturePad";
 import { feel } from "@/lib/feel";
+import { shrinkImage } from "@/lib/shrink-image";
 import { useOnline } from "@/components/OfflineBanner";
 import { useToast } from "@/components/Toast";
 import {
@@ -59,16 +60,6 @@ const INK_SWATCH: Record<Ink, string> = { grafito: "#37332f", azul: "#2b4a78", s
 const SWATCH: Record<PaperColor, string> = {
   mantequilla: "#f5e6a8", rosa: "#e8bfc5", salvia: "#d5e2cf", azul: "#d7e3ef", lavanda: "#e3d9ed", crema: "#fffdf7",
 };
-
-async function shrinkImage(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("toBlob"))), "image/jpeg", 0.85));
-}
 
 export function NoteEditor({
   me, spaceId, onlySpace, partnerName, hasPartner, initial, parent,
@@ -193,7 +184,7 @@ export function NoteEditor({
       parentNoteId: parent?.id ?? initial?.parentNoteId ?? null,
       send,
     }));
-    if (photo) fd.set("photo", new File([photo.blob], "foto.jpg", { type: "image/jpeg" }));
+    if (photo) fd.set("photo", new File([photo.blob], "foto", { type: photo.blob.type }));
 
     start(async () => {
       if (drawing) {

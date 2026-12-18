@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { createMemoryAction, deleteMemoryAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
+import { shrinkImage } from "@/lib/shrink-image";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40";
 
@@ -34,7 +35,18 @@ export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; pau
             action={(fd) =>
               start(async () => {
                 setError(null);
-                const photo = fd.get("photo");
+                let photo = fd.get("photo");
+                if (photo instanceof File && photo.size > 0) {
+                  try {
+                    const smaller = await shrinkImage(photo);
+                    if (smaller !== photo) {
+                      photo = new File([smaller], "foto.jpg", { type: "image/jpeg" });
+                      fd.set("photo", photo);
+                    }
+                  } catch {
+                    // The browser cannot decode it: send the original and let the server validate it.
+                  }
+                }
                 if (photo instanceof File && photo.size > 8 * 1024 * 1024) { setError("La foto pesa más de 8 MB."); return; }
                 const r = await createMemoryAction(fd);
                 if (!r.ok) { setError(r.error); return; }

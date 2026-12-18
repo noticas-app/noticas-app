@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AmbientMark, IlluBox, IlluEnvelope, IlluPencilNote, IlluTicket } from "@/components/illustrations";
 import { InvitePanel } from "@/components/InvitePanel";
+import { LinkPending } from "@/components/LinkPending";
 import { Wordmark } from "@/components/Logo";
 import { NoteWall } from "@/components/NoteWall";
 import { NudgeButton } from "@/components/NudgeButton";
@@ -93,6 +94,7 @@ export default async function HomePage() {
           </p>
           <Link href="/escribir" className="press rounded-full bg-terracota-ink px-5 py-3 font-medium text-paper">
             Dejar la primera notica
+            <LinkPending />
           </Link>
         </section>
       )}
