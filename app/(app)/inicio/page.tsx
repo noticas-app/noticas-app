@@ -141,7 +141,7 @@ export default async function HomePage() {
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Corner href="/guardadas" label="Cositas que quiero guardar" art={<IlluBox size={52} />} />
             {hasOpenWhen && <Corner href="/noticas?ver=sobres" label="Sobres «Abre cuando…»" art={<IlluEnvelope size={52} />} />}
-            <Corner href="/recuerdos#planes" label="Cajita de planes" art={<IlluPencilNote size={52} />} />
+            <Corner href="/planes" label="Cajita de planes" art={<IlluPencilNote size={52} />} />
             <Corner href="/playlist" label="Nuestra playlist" art={<IlluRecord size={52} />} />
             {prefs.vales && <Corner href="/vales" label="Vales de cariño" art={<IlluTicket size={52} />} />}
           </ul>

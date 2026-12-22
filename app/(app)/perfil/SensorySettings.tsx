@@ -78,7 +78,7 @@ export function SensorySettings({ initial, canVibrate }: { initial: SensoryPrefs
           checked={p.vales}
           onChange={(v) => update({ vales: v })}
           label="Vales de cariño"
-          hint="Mostrar la colección de vales en el inicio, en recuerdos y en el menú."
+          hint="Mostrar la colección de vales en el inicio y en el menú."
           testId="pref-vales"
         />
       </div>

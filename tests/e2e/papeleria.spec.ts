@@ -132,9 +132,9 @@ test("25. sensaciones: menos movimiento, sin decoración y sin vales", async ({ 
 
 test("26. con el teclado abierto la barra inferior se esconde y no tapa nada", async ({ page }) => {
   await signIn(page, "laura");
-  await page.goto("/recuerdos");
+  await page.goto("/planes");
   await expect(page.getByTestId("bottom-nav")).toBeVisible();
-  // Recuerdos llega en streaming: el campo existe oculto antes de mostrarse.
+  // La cajita llega en streaming: el campo existe oculto antes de mostrarse.
   await expect(page.getByTestId("plan-input")).toBeVisible();
   await page.getByTestId("plan-input").focus();
   await expect(page.getByTestId("plan-input")).toBeFocused();

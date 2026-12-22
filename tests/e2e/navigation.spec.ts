@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { noHorizontalOverflow, openCorners as openSheet, resetData, signIn } from "./helpers";
 
 // Cómo se llega a cada rincón: en el móvil, la hoja de «Rincones» de la barra
@@ -8,7 +8,7 @@ import { noHorizontalOverflow, openCorners as openSheet, resetData, signIn } fro
 const CORNERS = [
   { label: "Nuestra playlist", href: "/playlist", heading: "Nuestra playlist" },
   { label: "Vales de cariño", href: "/vales", heading: "Vales de cariño" },
-  { label: "Cajita de planes", href: "/recuerdos#planes", heading: "Cajita de planes" },
+  { label: "Cajita de planes", href: "/planes", heading: "Cajita de planes" },
   { label: "Recuerdos", href: "/recuerdos", heading: "Recuerdos" },
   { label: "Guardadas", href: "/guardadas", heading: "Cositas que quiero guardar" },
 ] as const;
@@ -32,56 +32,7 @@ async function turnVouchersOff(page: Page) {
   }).toPass({ timeout: 20_000 });
 }
 
-/** Pantalla baja: la cajita queda muy por debajo del pliegue y llegar a ella exige desplazarse. */
-const shortScreen = (page: Page) => page.setViewportSize({ width: page.viewportSize()!.width, height: 480 });
-
-/** La cajita quedó arriba del todo: hubo salto, no basta con que asome. */
-async function expectScrolledToPlans(page: Page) {
-  await expect.poll(() => page.evaluate(() => Math.abs(Math.round(document.getElementById("planes")?.getBoundingClientRect().top ?? 9999)))).toBeLessThanOrEqual(1);
-  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
-}
-
-/**
- * Red lenta: la precarga de Recuerdos pasa (trae el esqueleto) y el contenido
- * queda retenido hasta llamar a `release`. `ready` espera a esa precarga.
- */
-async function slowMemories(page: Page) {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  let prefetched = 0;
-  await page.route((url) => url.pathname === "/recuerdos", async (route) => {
-    const headers = route.request().headers();
-    if (headers["next-router-prefetch"]) {
-      await route.fulfill({ response: await route.fetch() });
-      prefetched++;
-      return;
-    }
-    if (headers["rsc"]) await held;
-    await route.continue();
-  });
-  const ready = async () => {
-    await expect.poll(() => prefetched).toBeGreaterThan(0);
-    // La precarga llega en varias peticiones: se espera a que dejen de llegar.
-    let seen = 0;
-    await expect.poll(() => { const quiet = seen === prefetched; seen = prefetched; return quiet; }, { intervals: [500] }).toBe(true);
-  };
-  return { ready, release };
-}
-
-/** Toca el enlace a la cajita con el contenido retenido y comprueba el salto cuando llega. */
-async function reachPlansLate(page: Page, link: Locator, slow: Awaited<ReturnType<typeof slowMemories>>) {
-  await link.scrollIntoViewIfNeeded();
-  await slow.ready();
-  await link.click();
-  await expect(page).toHaveURL(/\/recuerdos#planes$/);
-  // Primero solo el esqueleto: el ancla todavía no existe.
-  await expect(page.getByTestId("loading")).toBeVisible();
-  await expect(page.locator("#planes")).toHaveCount(0);
-  slow.release();
-  await expectScrolledToPlans(page);
-}
-
-// Varias pruebas retienen peticiones, y en WebKit `page.route` no ve las de una
+// Una prueba retiene peticiones, y en WebKit `page.route` no ve las de una
 // página controlada por el service worker (que además las deja pasar tal cual).
 test.use({ serviceWorkers: "block" });
 
@@ -89,11 +40,11 @@ test.beforeEach(async ({ page }) => {
   await resetData(page);
 });
 
-test("desde el rinconcito de Inicio se llega a la cajita aunque el contenido tarde", async ({ page }) => {
-  await shortScreen(page);
-  const slow = await slowMemories(page);
+test("desde el rinconcito de Inicio se llega a la cajita", async ({ page }) => {
   await signIn(page, "ivan");
-  await reachPlansLate(page, page.getByRole("navigation", { name: "Rinconcitos" }).getByRole("link", { name: "Cajita de planes" }), slow);
+  await page.getByRole("navigation", { name: "Rinconcitos" }).getByRole("link", { name: "Cajita de planes" }).click();
+  await expect(page).toHaveURL(/\/planes$/);
+  await expect(page.getByRole("heading", { name: "Cajita de planes", level: 1 })).toBeVisible();
 });
 
 test.describe("móvil: hoja de Rincones", () => {
@@ -130,56 +81,31 @@ test.describe("móvil: hoja de Rincones", () => {
 
   for (const c of CORNERS) {
     test(`desde la hoja se llega a ${c.label} y la hoja se cierra`, async ({ page }) => {
-      if (c.href.includes("#")) await shortScreen(page);
       await signIn(page, "ivan");
       await openSheet(page);
       await choice(page, c.label).click();
       await expect(page).toHaveURL(new RegExp(`${c.href}$`));
       await expect(sheet(page)).toHaveCount(0);
       await expect(page.getByRole("heading", { name: c.heading, exact: true })).toBeVisible();
-      if (c.href.includes("#")) await expectScrolledToPlans(page);
       await expect(trigger(page)).toHaveAttribute("aria-expanded", "false");
       await expect(trigger(page)).toBeFocused();
     });
   }
 
-  test("desde la hoja se llega a la cajita aunque el contenido tarde", async ({ page }) => {
-    await shortScreen(page);
-    const slow = await slowMemories(page);
+  test("volver atrás la cierra aunque solo cambie la consulta", async ({ page }) => {
     await signIn(page, "ivan");
-    await openSheet(page);
-    await reachPlansLate(page, choice(page, "Cajita de planes"), slow);
-    await expect(sheet(page)).toHaveCount(0);
-  });
-
-  test("volver atrás la cierra aunque solo cambie el ancla o la consulta", async ({ page }) => {
-    await signIn(page, "ivan");
-    // Marca de «misma página»: si atrás recargara, la hoja se iría por eso y no probaría nada.
-    const mark = () => page.evaluate(() => { document.body.dataset.same = "si"; });
-    const stillMarked = () => expect(page.locator("body")).toHaveAttribute("data-same", "si");
-
-    await page.goto("/recuerdos");
-    await openSheet(page);
-    await choice(page, "Cajita de planes").click();
-    await expect(page).toHaveURL(/\/recuerdos#planes$/);
-    await mark();
-    await openSheet(page);
-    await page.goBack();
-    await expect(page).toHaveURL(/\/recuerdos$/);
-    await expect(sheet(page)).toHaveCount(0);
-    await stillMarked();
-
     await page.goto("/noticas");
     await openSheet(page); // ya hidratada: la pestaña navega sin recargar
     await page.keyboard.press("Escape");
-    await mark();
+    // Marca de «misma página»: si atrás recargara, la hoja se iría por eso y no probaría nada.
+    await page.evaluate(() => { document.body.dataset.same = "si"; });
     await page.getByRole("navigation", { name: "Secciones de noticas" }).getByRole("link", { name: "Enviadas" }).click();
     await expect(page).toHaveURL(/\/noticas\?ver=enviadas$/);
     await openSheet(page);
     await page.goBack();
     await expect(page).toHaveURL(/\/noticas$/);
     await expect(sheet(page)).toHaveCount(0);
-    await stillMarked();
+    await expect(page.locator("body")).toHaveAttribute("data-same", "si");
   });
 
   test("se cierra si la pantalla pasa al ancho de escritorio", async ({ page }) => {
@@ -223,26 +149,15 @@ test.describe("móvil: hoja de Rincones", () => {
     await expect(sheet(page)).toHaveCount(0);
   });
 
-  test("también se cierra al elegir la página actual o un ancla de ella", async ({ page }) => {
-    await shortScreen(page);
+  test("también se cierra al elegir la página actual", async ({ page }) => {
     await signIn(page, "ivan");
-    await page.goto("/playlist");
-    await openSheet(page);
-    await choice(page, "Nuestra playlist").click();
-    await expect(sheet(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/playlist$/);
-
-    await page.goto("/recuerdos");
-    await openSheet(page);
-    await choice(page, "Cajita de planes").click();
-    await expect(sheet(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/recuerdos#planes$/);
-    await expectScrolledToPlans(page);
-
-    await openSheet(page);
-    await choice(page, "Recuerdos").click();
-    await expect(sheet(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/recuerdos$/);
+    for (const [path, label] of [["/playlist", "Nuestra playlist"], ["/planes", "Cajita de planes"]] as const) {
+      await page.goto(path);
+      await openSheet(page);
+      await choice(page, label).click();
+      await expect(sheet(page)).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+    }
   });
 
   test("mientras la página llega, lo tocado se atenúa y la hoja espera", async ({ page }) => {
@@ -274,7 +189,7 @@ test.describe("móvil: hoja de Rincones", () => {
   test("Rincones queda marcado en sus páginas, y en la hoja solo la actual", async ({ page }) => {
     await signIn(page, "ivan");
     const bar = page.getByTestId("bottom-nav");
-    for (const [path, label] of [["/playlist", "Nuestra playlist"], ["/vales", "Vales de cariño"], ["/recuerdos", "Recuerdos"], ["/guardadas", "Guardadas"]] as const) {
+    for (const [path, label] of [["/playlist", "Nuestra playlist"], ["/vales", "Vales de cariño"], ["/planes", "Cajita de planes"], ["/recuerdos", "Recuerdos"], ["/guardadas", "Guardadas"]] as const) {
       await page.goto(path);
       await expect(trigger(page)).toHaveAttribute("aria-current", "true");
       await expect(bar.locator("[aria-current]")).toHaveCount(1);
@@ -309,18 +224,10 @@ test.describe("escritorio: columna lateral", () => {
       await side(page).getByRole("link", { name: c.label }).click();
       await expect(page).toHaveURL(new RegExp(`${c.href}$`));
       await expect(page.getByRole("heading", { name: c.heading, exact: true })).toBeVisible();
-      // La cajita es un ancla dentro de Recuerdos: la marcada es Recuerdos.
-      await expect(side(page).locator("[aria-current='page']")).toHaveText([c.href.includes("#") ? "Recuerdos" : c.label]);
+      await expect(side(page).locator("[aria-current='page']")).toHaveText([c.label]);
     }
     await expect(sheet(page)).toHaveCount(0);
     await noHorizontalOverflow(page);
-  });
-
-  test("desde la columna se llega a la cajita, también cuando el contenido tarda", async ({ page }) => {
-    await shortScreen(page);
-    const slow = await slowMemories(page);
-    await signIn(page, "ivan");
-    await reachPlansLate(page, side(page).getByRole("link", { name: "Cajita de planes" }), slow);
   });
 
   test("con los vales apagados en Perfil, la columna no los ofrece", async ({ page }) => {

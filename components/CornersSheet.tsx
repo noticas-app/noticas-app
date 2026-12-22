@@ -10,7 +10,7 @@ import { LinkPending } from "./LinkPending";
 const CORNERS = [
   { href: "/playlist", label: "Nuestra playlist", Art: IlluRecord, Icon: IconMusic },
   { href: "/vales", label: "Vales de cariño", Art: IlluTicket, Icon: IconSpark },
-  { href: "/recuerdos#planes", label: "Cajita de planes", Art: IlluPencilNote, Icon: IconArchive },
+  { href: "/planes", label: "Cajita de planes", Art: IlluPencilNote, Icon: IconArchive },
   { href: "/recuerdos", label: "Recuerdos", Art: IlluCamera, Icon: IconMemories },
   { href: "/guardadas", label: "Guardadas", Art: IlluBox, Icon: IconPin },
 ] as const;
@@ -19,9 +19,8 @@ export function cornersFor(vales: boolean) {
   return CORNERS.filter((c) => vales || c.href !== "/vales");
 }
 
-/** La cajita de planes es un ancla dentro de Recuerdos: nunca cuenta como página actual. */
 export function isCurrentCorner(pathname: string, href: string) {
-  return !href.includes("#") && pathname.startsWith(href);
+  return pathname.startsWith(href);
 }
 
 export function isInCorners(pathname: string) {
@@ -38,7 +37,7 @@ export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pat
   useEffect(() => { dialog.current?.showModal(); }, []);
   // Al llegar a otra página se cierra sola; mientras tanto, lo tocado se ve atenuado.
   useEffect(() => { if (pathname !== openedAt.current) dialog.current?.close(); }, [pathname]);
-  // «Atrás» puede cambiar solo el ancla o la consulta, y desde «lg» ya está la
+  // «Atrás» puede cambiar solo la consulta o el ancla, y desde «lg» ya está la
   // columna lateral: en los dos casos la hoja sobra.
   useEffect(() => {
     const dismiss = () => dialog.current?.close();
@@ -78,8 +77,8 @@ export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pat
               <li key={href}>
                 <Link
                   href={href}
-                  // En la misma página (o solo cambia el ancla) la ruta no cambia: se cierra ya.
-                  onClick={() => { if (href.split("#")[0] === pathname) close(); }}
+                  // En la misma página la ruta no cambia: se cierra ya.
+                  onClick={() => { if (href === pathname) close(); }}
                   aria-current={current ? "page" : undefined}
                   className={`press flex min-h-16 items-center gap-3 rounded-lg px-2 py-1.5 text-[1.05rem] ${current ? "bg-mantequilla/60" : ""}`}
                 >

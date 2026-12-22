@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { newSession, noHorizontalOverflow, openSealedLetter, resetData, signIn } from "./helpers";
+import { newSession, noHorizontalOverflow, openCorners, openSealedLetter, resetData, signIn } from "./helpers";
 
 // «Nuestra playlist»: lo que dedican las dos personas y las canciones de las
 // noticas que ya pueden ver. En vista previa no se sale a la red (sin portadas
@@ -58,10 +58,10 @@ async function openForm(page: Page) {
   }).toPass({ timeout: 15_000 });
 }
 
-test("se llega desde Recuerdos y desde Inicio, y la pestaña de Rincones queda marcada", async ({ page }) => {
+test("se llega desde Rincones y desde Inicio, y la pestaña de Rincones queda marcada", async ({ page }) => {
   await signIn(page, "ivan");
-  await page.goto("/recuerdos");
-  await page.getByTestId("playlist-link").click();
+  await openCorners(page);
+  await page.getByTestId("corners-sheet").getByRole("link", { name: "Nuestra playlist" }).click();
   await page.waitForURL("**/playlist");
   await expect(page.getByRole("heading", { name: "Nuestra playlist" })).toBeVisible();
   await expect(page.getByTestId("corners-open")).toHaveAttribute("aria-current", "true");

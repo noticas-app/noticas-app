@@ -31,7 +31,7 @@ test("14. recuperación de borradores locales", async ({ page }) => {
 
 test("16. accesibilidad básica (axe, WCAG 2.2 AA)", async ({ page }) => {
   await signIn(page, "laura");
-  for (const path of ["/inicio", "/noticas", "/noticas?ver=sobres", "/escribir", "/recuerdos", "/vales", "/perfil", "/guardadas"]) {
+  for (const path of ["/inicio", "/noticas", "/noticas?ver=sobres", "/escribir", "/recuerdos", "/planes", "/vales", "/perfil", "/guardadas"]) {
     await page.goto(path);
     await page.waitForTimeout(400);
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();

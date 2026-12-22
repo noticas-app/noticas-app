@@ -13,6 +13,7 @@ const PAGES = [
   ["noticas", "/noticas", true],
   ["escribir", "/escribir", true],
   ["recuerdos", "/recuerdos", true],
+  ["planes", "/planes", true],
   ["perfil", "/perfil", true],
 ] as const;
 

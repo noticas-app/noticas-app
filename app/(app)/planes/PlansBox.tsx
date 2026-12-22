@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useOptimistic, useRef, useTransition } from "react";
+import { useOptimistic, useRef, useTransition } from "react";
 import { addPlanAction, deletePlanAction, togglePlanAction } from "@/app/actions";
 import { IconClose } from "@/components/icons";
 import { useToast } from "@/components/Toast";
@@ -15,24 +15,12 @@ export function PlansBox({ spaceId, paused, plans, meId }: { spaceId: string; pa
       : [{ id: `tmp-${a.text}`, createdBy: meId, description: a.text, done: false, createdAt: new Date().toISOString() }, ...state],
   );
   const input = useRef<HTMLInputElement>(null);
-  const section = useRef<HTMLElement>(null);
   const toast = useToast();
   const pending = optimistic.filter((p) => !p.done);
   const done = optimistic.filter((p) => p.done);
 
-  // Next da por hecho el salto a «#planes» aunque en pantalla solo esté el
-  // esqueleto de carga, y ahí el ancla no existe: se salta al llegar la cajita.
-  useEffect(() => {
-    if (window.location.hash === "#planes") section.current?.scrollIntoView();
-  }, []);
-
   return (
-    <section ref={section} id="planes" aria-labelledby="planes-title" className="flex flex-col gap-5">
-      <header>
-        <h2 id="planes-title" className="text-[1.6rem] font-[420] leading-tight">Cajita de planes</h2>
-        <p className="mt-1.5 max-w-prose text-ink-soft">Cositas que les gustaría hacer, sin afán.</p>
-      </header>
-
+    <div className="flex flex-col gap-5">
       {!paused && <form
         className="flex max-w-xl gap-2"
         action={(fd) => {
@@ -89,6 +77,6 @@ export function PlansBox({ spaceId, paused, plans, meId }: { spaceId: string; pa
           </ul>
         )}
       </div>
-    </section>
+    </div>
   );
 }

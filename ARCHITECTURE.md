@@ -39,7 +39,8 @@ app/
   (app)/notica/[id]            lectura, reacciones, favoritos
   (app)/noticas                recibidas, enviadas, sobres, borradores, archivo
   (app)/guardadas              «Cositas que quiero guardar»
-  (app)/recuerdos              recuerdos + cajita de planes
+  (app)/recuerdos              el álbum de recuerdos
+  (app)/planes                 «Cajita de planes»
   (app)/playlist               «Nuestra playlist»: canciones dedicadas y las de las noticas
   (app)/perfil                 nombre, lectura, avisos, instalar, exportar, pausar y borrar
   api/export                   descarga de datos personales (JSON)
@@ -89,7 +90,7 @@ Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatari
 
 La lista se calcula en el servidor y en las dos implementaciones del repositorio con la misma regla: `space_playlist(espacio, límite)` en SQL para Supabase (límite de 1 a 1000) y `lib/playlist.ts` (`notePlaylistEntries`, `playlistRowsFor`) para la vista previa. Los dos repositorios piden el doble de lo que se muestra (`playlistFetchSize`, acotado a 1000) y pasan las filas por `playlistFromRows`, que descarta lo que no se puede incrustar (un canal de YouTube, por ejemplo, pasa el filtro de host de la base pero no es una canción), ordena y recorta a lo pedido; así esos enlaces no se comen el cupo y `more` dice si hay canciones más viejas. Los recortes cuentan puntos de código (como `char_length`/`left`) y el desempate es el mismo en SQL y JavaScript: instante al microsegundo y luego `id`. La interfaz no decide nada de privacidad. Escribir pasa por `dedicateSongAction`/`deleteDedicationAction` (zod en `dedicationSchema`: del texto pegado se queda con el primer enlace, solo YouTube o Spotify, se guarda la dirección canónica) y por la RLS. No hay aviso push ni Realtime para las dedicatorias (pendiente).
 
-**Cómo se llega:** desde cualquier pantalla, con la pestaña «Rincones» de la barra inferior, que abre una hoja (`components/CornersSheet.tsx`) con la playlist, los vales (si están encendidos en Perfil), la cajita de planes, Recuerdos y Guardadas. En escritorio esos destinos van directos en la columna lateral. Las tarjetas de Recuerdos y los «rinconcitos» de Inicio siguen ahí.
+**Cómo se llega:** desde cualquier pantalla, con la pestaña «Rincones» de la barra inferior, que abre una hoja (`components/CornersSheet.tsx`) con la playlist, los vales (si están encendidos en Perfil), la cajita de planes, Recuerdos y Guardadas. En escritorio esos destinos van directos en la columna lateral. Cada uno tiene su propia vista (la cajita de planes en `/planes`; Recuerdos es solo el álbum) y los «rinconcitos» de Inicio siguen ahí.
 
 ## Espacio activo
 

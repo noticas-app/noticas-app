@@ -82,7 +82,7 @@ test("una cuenta nueva crea su espacio y comparte la invitación", async ({ page
   // También se puede invitar desde Inicio; la anterior queda anulada.
   await page.getByTestId("create-invitation").click();
   await expect(page.getByTestId("invite-code")).not.toHaveText(code);
-  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/vales", "/playlist", "/perfil"]) {
+  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/planes", "/vales", "/playlist", "/perfil"]) {
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
     await expect(page.getByRole("main")).toBeVisible();
@@ -181,7 +181,7 @@ test("con dos espacios, cada pantalla muestra solo el activo", async ({ browser 
   await expect(laura.getByTestId("space-option")).toHaveCount(2);
   await expectNoSeriousViolations(laura);
 
-  for (const path of ["/noticas", "/noticas?ver=sobres", "/guardadas", "/recuerdos", "/playlist"]) {
+  for (const path of ["/noticas", "/noticas?ver=sobres", "/guardadas", "/recuerdos", "/planes", "/playlist"]) {
     await laura.goto(path);
     await expect(laura.getByText(/Vi este café|café de la 45|Ver una película en casa|Cuando tengas un día difícil/), path).toHaveCount(0);
   }
