@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
+import { announcementFromRow, type AnnouncementRow } from "../announcement";
 import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
@@ -10,7 +11,7 @@ import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  Announcement, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
@@ -27,6 +28,7 @@ type Session = {
   me: { displayName: string; handwriting: boolean; timezone: string; signaturePath: string | null; shareReads: boolean };
   spaces: Viewer["spaces"];
   deletesAt: string | null;
+  announcement: Announcement | null;
 };
 
 function ext(mime: UploadFile["mime"]) {
@@ -63,7 +65,7 @@ export class SupabaseRepo implements Repo {
     this.sessionCache ??= (async () => {
       const id = await this.uid();
       if (!id) return null;
-      const [members, spaces, profiles, pauses, hidden, deletions, accounts] = await Promise.all([
+      const [members, spaces, profiles, pauses, hidden, deletions, accounts, notices] = await Promise.all([
         this.sb.from("space_members").select("space_id, user_id, joined_at").order("joined_at").order("space_id"),
         this.sb.from("spaces").select("id, paired_at"),
         this.sb.from("profiles").select("id, display_name, handwriting, timezone, signature_path, share_reads"),
@@ -71,6 +73,10 @@ export class SupabaseRepo implements Repo {
         this.sb.from("space_hidden").select("space_id"),
         this.sb.from("space_deletions").select("space_id, requested_by, purge_after"),
         this.sb.from("account_deletions").select("user_id, purge_after"),
+        // El aviso pendiente viaja con la sesión (sin otra vuelta). Es un extra: su fallo no rompe nada.
+        this.sb.from("announcements").select("id, title, body, link_path, link_label")
+          .eq("user_id", id).is("seen_at", null).order("created_at", { ascending: false }).limit(1)
+          .then((r) => r, (e: unknown) => ({ data: null, error: e as { code?: string } })),
       ]);
       // Un fallo no puede confundirse con «no tienes espacio»: se mostraría la bienvenida.
       const error = members.error ?? spaces.error ?? profiles.error ?? pauses.error ?? hidden.error ?? deletions.error ?? accounts.error;
@@ -79,8 +85,10 @@ export class SupabaseRepo implements Repo {
       if (!me) return null;
       const names = new Map((profiles.data ?? []).map((p) => [p.id as string, p.display_name as string]));
       const accountDeletions = new Map((accounts.data ?? []).map((a) => [a.user_id as string, a.purge_after as string]));
+      if (notices.error) console.error("[noticas] announcement load error", notices.error.code ?? "unknown");
       return {
         id,
+        announcement: announcementFromRow((notices.data as AnnouncementRow[] | null)?.[0]),
         me: { displayName: me.display_name, handwriting: me.handwriting, timezone: me.timezone, signaturePath: me.signature_path ?? null, shareReads: me.share_reads ?? true },
         deletesAt: accountDeletions.get(id) ?? null,
         spaces: summarizeSpaces(id, {
@@ -100,6 +108,20 @@ export class SupabaseRepo implements Repo {
   async getAccount() {
     const session = await this.session();
     return session ? { id: session.id, deletesAt: session.deletesAt, hidden: session.spaces.filter((s) => s.hidden) } : null;
+  }
+
+  async getAnnouncement() {
+    return (await this.session())?.announcement ?? null;
+  }
+
+  async markAnnouncementSeen(announcementId: string) {
+    const id = await this.uid();
+    if (!id) throw new RepoError("no viewer", "Tu sesión expiró. Vuelve a entrar.");
+    // La RLS y el permiso por columna ya lo limitan a lo propio y a `seen_at`.
+    const { error } = await this.sb.from("announcements").update({ seen_at: new Date().toISOString() })
+      .eq("id", announcementId).eq("user_id", id).is("seen_at", null);
+    if (error) fail(error);
+    this.sessionCache = null;
   }
 
   async getViewer(): Promise<Viewer | null> {

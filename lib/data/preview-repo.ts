@@ -7,7 +7,7 @@ import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistEntry, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -60,6 +60,7 @@ type Store = {
   prefs: Record<string, Preferences>;
   profiles: Record<string, { displayName: string; handwriting: boolean; signaturePath: string | null; shareReads: boolean }>;
   vouchers: (Voucher & InSpace)[];
+  announcements: (Announcement & { userId: string; createdAt: string; seenAt: string | null })[];
   dedications: (InSpace & { id: string; authorId: string; musicUrl: string; message: string | null; createdAt: string })[];
 };
 
@@ -90,7 +91,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const s: Store = {
     version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
     notes: [], reads: new Map(), favs: new Set(), reactions: new Map(),
-    attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [],
+    attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [], announcements: [],
     prefs: {
       [I]: { ...defaults, thinkingOfYou: false },
       [L]: { ...defaults, thinkingOfYou: true },
@@ -152,10 +153,18 @@ function store(): Store {
   g.__noticasPreview ??= seedStore("demo");
   return g.__noticasPreview;
 }
-export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number } = {}) {
+export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number; announcement?: "ivan" | "laura" } = {}) {
   const fresh = seedStore(kind);
   g.__noticasPreview = fresh;
   if (opts.playlist) seedLongPlaylist(fresh, opts.playlist);
+  // Solo pruebas: un aviso pendiente, con texto neutro. Sin pedirlo no hay ninguno.
+  if (opts.announcement) {
+    fresh.announcements.push({
+      id: crypto.randomUUID(), userId: PREVIEW_USERS[opts.announcement].id, title: "Hay algo nuevo",
+      body: "Primera línea de ejemplo.\nSegunda línea de ejemplo.", link: { path: "/playlist", label: "Ver la novedad" },
+      createdAt: ago(1), seenAt: null,
+    });
+  }
   // Solo pruebas: un enlace guardado antes de las reglas actuales (un puerto en un host de YouTube).
   if (opts.legacyLink) {
     const legacy = fresh.notes.find((x) => x.musicUrl?.startsWith("https://open.spotify.com/"));
@@ -237,6 +246,20 @@ export class PreviewRepo implements Repo {
     const id = this.meId;
     if (!id) return null;
     return { id, deletesAt: store().accountDeletions.get(id) ?? null, hidden: this.summaries(id).filter((s) => s.hidden) };
+  }
+
+  async getAnnouncement(): Promise<Announcement | null> {
+    const me = this.meId;
+    const pending = store().announcements.filter((a) => a.userId === me && !a.seenAt)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    return pending ? { id: pending.id, title: pending.title, body: pending.body, link: pending.link } : null;
+  }
+
+  async markAnnouncementSeen(id: string) {
+    const me = this.meId;
+    if (!me) throw new RepoError("no viewer", "Tu sesión expiró. Vuelve a entrar.");
+    const mine = store().announcements.find((a) => a.id === id && a.userId === me && !a.seenAt);
+    if (mine) mine.seenAt = new Date().toISOString();
   }
 
   async getViewer(): Promise<Viewer | null> {

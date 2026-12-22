@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { Fragment } from "react";
+import { AnnouncementDialog } from "@/components/AnnouncementDialog";
 import { AppShell } from "@/components/AppShell";
 import { LiveUpdates } from "@/components/LiveUpdates";
 import { SpaceBanner } from "@/components/SpaceBanner";
@@ -18,7 +19,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     if (!(await repo.isAuthenticated())) redirect("/entrar");
     redirect((await readPendingInvite()) ? "/unirme" : "/empezar");
   }
-  const sealed = await repo.listSealed();
+  // El aviso ya llegó con la sesión de getViewer(): no cuesta otra consulta.
+  const [sealed, announcement] = await Promise.all([repo.listSealed(), repo.getAnnouncement()]);
   const { space } = viewer;
   const day = (iso: string | null) => (iso ? formatLongDate(iso) : null);
 
@@ -39,6 +41,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {/* Al cambiar de espacio se descarta el estado de las pantallas. */}
         <Fragment key={viewer.spaceId}>{children}</Fragment>
       </AppShell>
+      <AnnouncementDialog announcement={announcement} />
       <LiveUpdates
         key={viewer.spaceId}
         mode={repo.mode}

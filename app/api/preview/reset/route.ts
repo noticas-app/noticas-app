@@ -9,6 +9,11 @@ export async function POST(req: Request) {
   const { resetPreview } = await import("@/lib/data/preview-repo");
   const params = new URL(req.url).searchParams;
   const seed = params.get("seed") === "empty" ? "empty" : "demo";
-  resetPreview(seed, { legacyLink: params.get("legacyLink") === "1", playlist: Number(params.get("playlist")) || 0 });
+  const notice = params.get("announcement");
+  resetPreview(seed, {
+    legacyLink: params.get("legacyLink") === "1",
+    playlist: Number(params.get("playlist")) || 0,
+    announcement: notice === "laura" || notice === "ivan" ? notice : undefined,
+  });
   return NextResponse.json({ ok: true, seed });
 }

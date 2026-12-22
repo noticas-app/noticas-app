@@ -274,4 +274,7 @@ export type PlaylistEntry = {
 /** Una página de la playlist: `more` dice que puede haber canciones más viejas. */
 export type PlaylistPage = { entries: PlaylistEntry[]; more: boolean };
 
+/** Un aviso emergente para una sola persona, que se muestra una vez. */
+export type Announcement = { id: string; title: string; body: string; link: { path: string; label: string } | null };
+
 export type DedicationInput = { spaceId: string; musicUrl: string; message: string | null };

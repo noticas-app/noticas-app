@@ -150,6 +150,22 @@ export async function deleteDedicationAction(id: string) {
   return run(async () => { await (await getRepo()).deleteDedication(uuid.parse(id)); return {}; });
 }
 
+// ------------------------------------------------------------- Avisos
+
+/**
+ * Marca un aviso como visto. Sin revalidar: el diálogo ya se cerró y no hay
+ * nada que repintar; si falla, saldrá de nuevo en otra carga.
+ */
+export async function markAnnouncementSeenAction(id: string): Promise<{ ok: boolean }> {
+  try {
+    await (await getRepo()).markAnnouncementSeen(uuid.parse(id));
+    return { ok: true };
+  } catch (e) {
+    console.error("[noticas] announcement seen error", (e as Error)?.name ?? "unknown");
+    return { ok: false };
+  }
+}
+
 // ------------------------------------------------------------- Perfil
 
 const prefsSchema = z.object({ newNotes: z.boolean(), reactions: z.boolean(), surprises: z.boolean(), thinkingOfYou: z.boolean() });

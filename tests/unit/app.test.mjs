@@ -89,7 +89,8 @@ const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 const { dedicationSchema } = await import('../../lib/validation.ts');
 const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX } = await import('../../lib/playlist.ts');
-const { dedicateSongAction, deleteDedicationAction } = await import('../../app/actions.ts');
+const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction } = await import('../../app/actions.ts');
+const { announcementFromRow } = await import('../../lib/announcement.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
 function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () => false } = {}) {
@@ -1835,4 +1836,69 @@ test('acción: quitar una dedicatoria exige un id válido', async () => {
   assert.deepEqual(calls, []);
   assert.deepEqual(await deleteDedicationAction(SPACE_UUID), { ok: true });
   assert.deepEqual(calls, [['delete', SPACE_UUID]]);
+});
+
+// ------------------------------------------------------ Avisos emergentes
+
+const noticeRow = (extra = {}) => ({ id: 'aviso-1', user_id: ME, title: 'Aviso', body: 'Uno\nDos', link_path: '/playlist', link_label: 'Ver', seen_at: null, created_at: '2026-12-20T00:00:00Z', ...extra });
+
+test('avisos: el botón solo existe con texto y con una ruta interna', () => {
+  assert.deepEqual(announcementFromRow(noticeRow()), { id: 'aviso-1', title: 'Aviso', body: 'Uno\nDos', link: { path: '/playlist', label: 'Ver' } });
+  for (const link_path of [null, '//evil.example', 'https://evil.example', 'javascript:alert(1)', 'playlist', '/a?b=1', '/Mayus']) {
+    assert.equal(announcementFromRow(noticeRow({ link_path })).link, null, String(link_path));
+  }
+  assert.equal(announcementFromRow(noticeRow({ link_label: null })).link, null);
+  for (const bad of [null, undefined, noticeRow({ title: '' }), noticeRow({ body: null }), noticeRow({ id: 3 })]) assert.equal(announcementFromRow(bad), null);
+});
+
+test('repo: el aviso pendiente viaja con la sesión, sin otra vuelta, y solo el propio', async () => {
+  const client = world();
+  client.tables.announcements = [noticeRow({ id: 'ajeno', user_id: 'bea' }), noticeRow({ id: 'visto', seen_at: '2026-12-20T00:00:00Z' }), noticeRow()];
+  const repo = await SupabaseRepo.create();
+  await repo.getViewer();
+  assert.equal((await repo.getAnnouncement()).id, 'aviso-1');
+  const queries = client.log.filter((q) => q.table === 'announcements');
+  assert.equal(queries.length, 1, 'una sola consulta por petición');
+  assert.deepEqual(queries[0].filters, [['eq', 'user_id', ME], ['is', 'seen_at', null]]);
+});
+
+test('repo: sin la tabla (o si la consulta falla o revienta) la app sigue igual y no hay aviso', async () => {
+  const failures = [
+    (res) => res({ data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.announcements'" } }),
+    (_res, rej) => rej(new TypeError('fetch failed')),
+  ];
+  for (const then of failures) {
+    const client = world();
+    const from = client.from;
+    const chain = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? (res, rej) => new Promise((ok, ko) => then(ok, ko)).then(res, rej) : () => chain) });
+    client.from = (table) => (table === 'announcements' ? chain : from(table));
+    const repo = await SupabaseRepo.create();
+    assert.equal((await repo.getViewer()).spaceId, B);
+    assert.equal(await repo.getAnnouncement(), null);
+  }
+});
+
+test('repo: marcar como visto toca solo lo propio y lo pendiente, y solo seen_at', async () => {
+  const client = world();
+  client.tables.announcements = [noticeRow(), noticeRow({ id: 'ajeno', user_id: 'bea' })];
+  const repo = await SupabaseRepo.create();
+  await repo.markAnnouncementSeen('ajeno');
+  assert.equal(client.tables.announcements[1].seen_at, null);
+  await repo.markAnnouncementSeen('aviso-1');
+  assert.ok(client.tables.announcements[0].seen_at);
+  const update = client.log.filter((q) => q.table === 'announcements' && q.op === 'update').at(-1);
+  assert.deepEqual(Object.keys(update.payload), ['seen_at']);
+  assert.equal(await repo.getAnnouncement(), null, 'ya no está pendiente');
+});
+
+test('acción: marcar un aviso exige un id válido, no revalida y un fallo no es una excepción', async () => {
+  const calls = [];
+  globalThis.fake = { client: null, cookie: B, pushes: [], sent: [], revalidated: [], requestHeaders: {}, repo: { markAnnouncementSeen: async (id) => { calls.push(id); } } };
+  assert.deepEqual(await markAnnouncementSeenAction('no-es-uuid'), { ok: false });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await markAnnouncementSeenAction(SPACE_UUID), { ok: true });
+  assert.deepEqual(calls, [SPACE_UUID]);
+  assert.deepEqual(globalThis.fake.revalidated, []);
+  globalThis.fake.repo.markAnnouncementSeen = async () => { throw new Error('sin red'); };
+  assert.deepEqual(await markAnnouncementSeenAction(SPACE_UUID), { ok: false });
 });

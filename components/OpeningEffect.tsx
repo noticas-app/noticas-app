@@ -58,7 +58,7 @@ function paint(ctx: CanvasRenderingContext2D, kind: Kind, p: Particle, t: number
  * unos dos segundos, sin capturar toques ni pedir nada a la red. Quien lo usa
  * no lo monta cuando hay que reducir el movimiento.
  */
-export function OpeningEffect({ effect, onDone }: { effect: Kind; onDone: () => void }) {
+export function OpeningEffect({ effect, onDone, container }: { effect: Kind; onDone: () => void; container?: HTMLElement | null }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const done = useRef(onDone);
   useEffect(() => { done.current = onDone; }, [onDone]);
@@ -104,8 +104,9 @@ export function OpeningEffect({ effect, onDone }: { effect: Kind; onDone: () => 
   }, [effect]);
 
   // En el body: ningún contenedor con transformaciones lo puede recortar.
+  // Con un <dialog> modal hay que pintarlo dentro, o quedaría debajo de él.
   return createPortal(
     <canvas ref={canvas} aria-hidden="true" className="pointer-events-none fixed inset-0 z-[60] h-full w-full" data-testid="opening-effect" data-effect={effect} />,
-    document.body,
+    container ?? document.body,
   );
 }

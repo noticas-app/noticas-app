@@ -36,6 +36,7 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 6. `supabase/migrations/20261215000000_editar_y_lecturas.sql`
 7. `supabase/migrations/20261218000000_efectos.sql`
 8. `supabase/migrations/20261221000000_dedicatorias.sql`
+9. `supabase/migrations/20261221000001_avisos.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -49,11 +50,37 @@ En este orden:
 1. bis. Ejecuta `20261215000000_editar_y_lecturas.sql` **antes** de publicar la versión con edición y vistos: la app lee `notes.edited_at` y `profiles.share_reads`. Con la versión anterior de la app esta migración solo cambia una cosa: una notica ya entregada deja de aceptar cambios de papel, tinta o estampilla (solo texto y enlace).
 1. ter. Ejecuta `20261218000000_efectos.sql` **antes** de publicar la versión con la primera apertura y los efectos: la app lee y escribe `notes.opening_effect`, así que sin la migración no carga ni guarda noticas. La versión anterior de la app sigue funcionando con la base ya migrada.
 1. quater. Ejecuta `20261221000000_dedicatorias.sql` **antes** de publicar la versión con «Nuestra playlist»: la app llama a `space_playlist()` y escribe en `dedications`, así que sin la migración la página `/playlist` no carga. Es solo aditiva (tabla nueva, índices, políticas y una función; redefine `export_my_data` para incluir las dedicatorias) y no toca ninguna fila existente. La versión anterior de la app sigue funcionando con la base ya migrada.
+1. quinquies. Ejecuta `20261221000001_avisos.sql` para poder mostrar avisos emergentes (ver «Crear un aviso emergente»). Es solo aditiva (una tabla nueva). La app funciona sin ella: simplemente no muestra ningún aviso y deja un error en el registro del servidor.
 2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
 3. Publica el código nuevo. `vercel.json` registra la purga diaria.
 4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).
 
 Activar el registro antes de aplicar las migraciones dejaría entrar a desconocidos sin las protecciones nuevas. Tampoco conviene volver a la versión anterior de la app cuando ya haya personas con varios espacios: mezclaría sus datos.
+
+### Crear un aviso emergente
+
+Un aviso es una ventana que una persona concreta ve una sola vez al entrar (con confeti, salvo que pida menos movimiento). No hay pantalla para crearlos: se insertan a mano en **SQL Editor**. El texto es personal: **no lo guardes en el repositorio**.
+
+Sustituye cada marcador `<...>`:
+
+```sql
+insert into public.announcements (user_id, title, body, link_path, link_label)
+select id,
+       '<TÍTULO, hasta 80 caracteres>',
+       E'<PRIMERA LÍNEA>\n<SEGUNDA LÍNEA>',   -- hasta 500 en total; \n es un salto de línea
+       '/playlist',                             -- ruta interna de la app, o null
+       '<TEXTO DEL BOTÓN, hasta 40>'            -- o null si no hay enlace
+from auth.users
+where email = '<CORREO DE LA PERSONA>'
+returning id, user_id;
+```
+
+Si no devuelve ninguna fila, el correo no coincide con ninguna cuenta. La persona debe tener ya su perfil (haber entrado al menos una vez). Un apóstrofo dentro del texto se escribe doble (`''`).
+
+- El botón solo aparece si hay ruta **y** texto. La ruta solo admite minúsculas, números, `/` y `-` (nunca otra web).
+- Se muestra el pendiente más nuevo. Al cerrarlo o seguir el enlace queda marcado (`seen_at`).
+- Para comprobarlo antes, crea uno con tu propio correo. Para volver a mostrarlo: `update public.announcements set seen_at = null where id = '<ID>';`
+- Para retirarlo: `delete from public.announcements where id = '<ID>';`
 
 ## 3. Abrir el registro
 

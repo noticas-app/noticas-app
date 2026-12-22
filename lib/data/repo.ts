@@ -1,5 +1,5 @@
 import type {
-  Account, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  Account, Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
@@ -17,6 +17,9 @@ export interface Repo {
   /** Usuario autenticado, tenga o no un espacio. */
   isAuthenticated(): Promise<boolean>;
   getAccount(): Promise<Account | null>;
+  /** El aviso pendiente más nuevo de quien mira, o null. Nunca lanza por no poder cargarlo. */
+  getAnnouncement(): Promise<Announcement | null>;
+  markAnnouncementSeen(id: string): Promise<void>;
 
   createSpace(): Promise<{ spaceId: string }>;
   createInvitation(spaceId: string): Promise<Invitation>;
