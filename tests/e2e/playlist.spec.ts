@@ -58,13 +58,13 @@ async function openForm(page: Page) {
   }).toPass({ timeout: 15_000 });
 }
 
-test("se llega desde Recuerdos y desde Inicio, y la pestaña de Recuerdos sigue marcada", async ({ page }) => {
+test("se llega desde Recuerdos y desde Inicio, y la pestaña de Rincones queda marcada", async ({ page }) => {
   await signIn(page, "ivan");
   await page.goto("/recuerdos");
   await page.getByTestId("playlist-link").click();
   await page.waitForURL("**/playlist");
   await expect(page.getByRole("heading", { name: "Nuestra playlist" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Recuerdos" }).first()).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("corners-open")).toHaveAttribute("aria-current", "true");
   await page.goto("/inicio");
   await page.getByRole("link", { name: /Nuestra playlist/ }).click();
   await page.waitForURL("**/playlist");

@@ -233,6 +233,10 @@ html[data-ambient] body {
 }
 .nav-scribble { stroke: var(--color-terracota); }
 
+/* Hoja de «Rincones»: sube desde la barra (con movimiento reducido o en calma, aparece de una vez). */
+@keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+.sheet-in { animation: sheet-in 260ms var(--ease-drawer) both; }
+
 /* Pestañas de índice para Noticas: deslizables, con aviso visual de que hay más. */
 .index-tabs {
   --fade-l: 2.5rem; --fade-r: 2.5rem;

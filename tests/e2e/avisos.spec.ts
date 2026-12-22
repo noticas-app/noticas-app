@@ -56,11 +56,11 @@ test("al cerrarlo no vuelve: ni al navegar ni al recargar", async ({ page }) => 
   await page.getByTestId("announcement-close").click();
   await expect(notice(page)).toHaveCount(0);
   await saved;
-  await page.getByRole("link", { name: "Recuerdos" }).first().click();
-  await page.waitForURL("**/recuerdos");
+  await page.getByTestId("bottom-nav").getByRole("link", { name: "Noticas" }).click();
+  await page.waitForURL("**/noticas");
   await expect(notice(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Recuerdos", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Noticas", level: 1 })).toBeVisible();
   await page.waitForTimeout(500);
   await expect(notice(page)).toHaveCount(0);
 });
@@ -101,9 +101,9 @@ test("si no se puede marcar, igual se cierra (y saldrá en otra carga)", async (
   await expect(notice(page)).toHaveCount(0);
   expect((await failed).status()).toBe(500);
   // La app sigue usable.
-  await page.getByRole("link", { name: "Recuerdos" }).first().click();
-  await page.waitForURL("**/recuerdos");
-  await expect(page.getByRole("heading", { name: "Recuerdos", level: 1 })).toBeVisible();
+  await page.getByTestId("bottom-nav").getByRole("link", { name: "Noticas" }).click();
+  await page.waitForURL("**/noticas");
+  await expect(page.getByRole("heading", { name: "Noticas", level: 1 })).toBeVisible();
   await page.reload();
   await expect(notice(page)).toBeVisible();
 });

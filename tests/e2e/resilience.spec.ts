@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { noHorizontalOverflow, resetData, signIn } from "./helpers";
+import { noHorizontalOverflow, openCorners, resetData, signIn } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await resetData(page);
@@ -59,7 +59,13 @@ test("17. navegación móvil inferior y sin desbordes", async ({ page }) => {
   const nav = page.getByRole("navigation", { name: "Principal" }).last();
   await expect(nav).toBeVisible();
   for (const [label, path] of [["Noticas", "/noticas"], ["Recuerdos", "/recuerdos"], ["Perfil", "/perfil"], ["Inicio", "/inicio"]] as const) {
-    await nav.getByRole("link", { name: label }).click();
+    // «Recuerdos» ya no es una pestaña: está en la hoja de Rincones.
+    if (path === "/recuerdos") {
+      await openCorners(page);
+      await page.getByTestId("corners-sheet").getByRole("link", { name: label }).click();
+    } else {
+      await nav.getByRole("link", { name: label }).click();
+    }
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await noHorizontalOverflow(page);
   }

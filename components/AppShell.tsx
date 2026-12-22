@@ -2,22 +2,23 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { feel } from "@/lib/feel";
-import { IconHome, IconMemories, IconNotes, IconPen, IconProfile } from "./icons";
+import { CornersSheet, cornersFor, isCurrentCorner, isInCorners } from "./CornersSheet";
+import { IconHome, IconNotes, IconPen, IconProfile, IconSpark } from "./icons";
 import { LinkPending } from "./LinkPending";
 import { Wordmark } from "./Logo";
 
-const NAV = [
+type Destination = { href: string; label: string; Icon: (p: { size?: number }) => React.ReactNode };
+
+const HOME: Destination[] = [
   { href: "/inicio", label: "Inicio", Icon: IconHome },
   { href: "/noticas", label: "Noticas", Icon: IconNotes },
-  { href: "/recuerdos", label: "Recuerdos", Icon: IconMemories },
-  { href: "/perfil", label: "Perfil", Icon: IconProfile },
-] as const;
+];
+const PROFILE: Destination = { href: "/perfil", label: "Perfil", Icon: IconProfile };
 
 function isActive(pathname: string, href: string) {
-  if (href === "/noticas") return pathname.startsWith("/noticas") || pathname.startsWith("/notica/") || pathname.startsWith("/guardadas");
-  if (href === "/recuerdos") return pathname.startsWith("/recuerdos") || pathname.startsWith("/vales") || pathname.startsWith("/playlist");
+  if (href === "/noticas") return pathname.startsWith("/noticas") || pathname.startsWith("/notica/");
   return pathname.startsWith(href);
 }
 
@@ -57,15 +58,25 @@ function Scribble({ className = "" }: { className?: string }) {
   );
 }
 
-export function AppShell({ children, preview, switcher }: { children: React.ReactNode; preview: boolean; switcher: React.ReactNode }) {
+export function AppShell({ children, preview, switcher, vales }: { children: React.ReactNode; preview: boolean; switcher: React.ReactNode; vales: boolean }) {
   const pathname = usePathname();
   const writing = pathname.startsWith("/escribir");
   const keyboard = useKeyboardOpen();
+  const [cornersOpen, setCornersOpen] = useState(false);
+  const cornersTrigger = useRef<HTMLButtonElement>(null);
+  const cornersId = useId();
+  const cornersHeadingId = useId();
+  const inCorners = isInCorners(pathname);
+  // Safari no enfoca los botones al tocarlos: el foco se devuelve a mano.
+  const closeCorners = () => {
+    setCornersOpen(false);
+    cornersTrigger.current?.focus({ preventScroll: true });
+  };
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
 
       {/* Escritorio: columna lateral tranquila, como el borde de un cuaderno. */}
-      <aside className="sticky top-0 hidden h-dvh flex-col gap-8 px-7 py-9 lg:flex">
+      <aside className="sticky top-0 hidden h-dvh flex-col gap-8 overflow-y-auto px-7 py-9 lg:flex">
         <Link href="/inicio" className="press w-fit" aria-label="Noticas, inicio">
           <Wordmark />
         </Link>
@@ -78,24 +89,14 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
         </Link>
         <nav aria-label="Principal">
           <ul className="flex flex-col gap-1">
-            {NAV.map(({ href, label, Icon }) => {
-              const active = isActive(pathname, href);
-              return (
-                <li key={href}>
-                  <Link
-                    href={href}
-                    aria-current={active ? "page" : undefined}
-                    className={`press group relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-[0.98rem] ${active ? "text-ink" : "text-ink-soft hover:text-ink"}`}
-                  >
-                    <Icon size={20} />
-                    <span className="relative">
-                      {label}
-                      {active && <Scribble className="absolute -bottom-2 left-0" />}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
+            {HOME.map((item) => <SideItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}
+            <li className="mt-3 mb-2">
+              <p id={cornersHeadingId} className="px-3 pb-1 text-[0.8rem] text-ink-soft">Rincones</p>
+              <ul className="flex flex-col gap-1" aria-labelledby={cornersHeadingId}>
+                {cornersFor(vales).map(({ href, label, Icon }) => <SideItem key={href} href={href} label={label} Icon={Icon} active={isCurrentCorner(pathname, href)} />)}
+              </ul>
+            </li>
+            <SideItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
           </ul>
         </nav>
         <p className="mt-auto max-w-[11rem] font-serif text-[0.95rem] italic leading-snug text-ink-soft">Un poquito de nosotros.</p>
@@ -112,11 +113,11 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
         {children}
       </main>
 
-      {/* Móvil: una tira de papel con cuatro destinos y un post-it para escribir. */}
+      {/* Móvil: una tira de papel con cuatro pestañas (Rincones abre una hoja) y un post-it para escribir. */}
       {!writing && !keyboard && (
         <nav aria-label="Principal" className="nav-strip fixed inset-x-0 bottom-0 z-40 pb-[var(--safe-bottom)] lg:hidden" data-testid="bottom-nav">
           <ul className="mx-auto grid max-w-md grid-cols-5 items-end px-2 pt-2">
-            {NAV.slice(0, 2).map((item) => <NavItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}
+            {HOME.map((item) => <NavItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}
             <li className="flex justify-center">
               <Link
                 href="/escribir"
@@ -130,27 +131,69 @@ export function AppShell({ children, preview, switcher }: { children: React.Reac
                 <LinkPending />
               </Link>
             </li>
-            {NAV.slice(2).map((item) => <NavItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}
+            <li>
+              <button
+                ref={cornersTrigger}
+                type="button"
+                onClick={() => { feel("tap"); setCornersOpen(true); }}
+                aria-haspopup="dialog"
+                aria-expanded={cornersOpen}
+                aria-controls={cornersOpen ? cornersId : undefined}
+                aria-current={inCorners ? "true" : undefined}
+                className={`${tabClass(inCorners)} w-full cursor-pointer`}
+                data-testid="corners-open"
+              >
+                <TabContent label="Rincones" Icon={IconSpark} active={inCorners} />
+              </button>
+            </li>
+            <NavItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
           </ul>
         </nav>
       )}
+
+      {/* Fuera de la tira: la hoja no depende de que la barra siga visible. */}
+      {cornersOpen && <CornersSheet id={cornersId} pathname={pathname} vales={vales} onClose={closeCorners} />}
     </div>
   );
 }
 
-function NavItem({ href, label, Icon, active }: { href: string; label: string; Icon: (p: { size?: number }) => React.ReactNode; active: boolean }) {
+function SideItem({ href, label, Icon, active }: Destination & { active: boolean }) {
   return (
     <li>
       <Link
         href={href}
         aria-current={active ? "page" : undefined}
-        className={`press flex min-h-14 flex-col items-center justify-center gap-0.5 pt-1 text-[0.74rem] ${active ? "text-ink" : "text-ink-soft"}`}
+        className={`press group relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-[0.98rem] ${active ? "text-ink" : "text-ink-soft hover:text-ink"}`}
       >
-        <Icon size={22} />
+        <Icon size={20} />
         <span className="relative">
           {label}
-          <Scribble className={`absolute -bottom-2 left-1/2 -translate-x-1/2 transition-opacity duration-200 ${active ? "opacity-100" : "opacity-0"}`} />
+          {active && <Scribble className="absolute -bottom-2 left-0" />}
         </span>
+      </Link>
+    </li>
+  );
+}
+
+const tabClass = (active: boolean) => `press flex min-h-14 flex-col items-center justify-center gap-0.5 pt-1 text-[0.74rem] ${active ? "text-ink" : "text-ink-soft"}`;
+
+function TabContent({ label, Icon, active }: { label: string; Icon: Destination["Icon"]; active: boolean }) {
+  return (
+    <>
+      <Icon size={22} />
+      <span className="relative">
+        {label}
+        <Scribble className={`absolute -bottom-2 left-1/2 -translate-x-1/2 transition-opacity duration-200 ${active ? "opacity-100" : "opacity-0"}`} />
+      </span>
+    </>
+  );
+}
+
+function NavItem({ href, label, Icon, active }: Destination & { active: boolean }) {
+  return (
+    <li>
+      <Link href={href} aria-current={active ? "page" : undefined} className={tabClass(active)}>
+        <TabContent label={label} Icon={Icon} active={active} />
       </Link>
     </li>
   );

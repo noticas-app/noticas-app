@@ -73,7 +73,7 @@ Solo `transform`, `opacity` y `clip-path`. Nada parte de `scale(0)`. Con `prefer
 
 ## Navegación
 
-Móvil: tira de papel rasgado con cuatro destinos, subrayado a mano para el activo y un post-it con lápiz al centro (fase 2); se oculta con el teclado abierto. Antes: barra inferior con cuatro destinos (Inicio, Noticas, Recuerdos, Perfil) y un botón central para escribir, al alcance del pulgar. Escritorio (≥1024 px): columna lateral tranquila con el mismo orden y el botón «Dejar una notica».
+Móvil: tira de papel rasgado con cuatro pestañas (Inicio, Noticas, Rincones, Perfil), subrayado a mano para la activa y un post-it con lápiz al centro (fase 2), al alcance del pulgar; se oculta con el teclado abierto. «Rincones» no navega: abre una hoja inferior (`<dialog>` modal) con filas grandes e ilustradas para Nuestra playlist, Vales de cariño (según la preferencia), Cajita de planes, Recuerdos y Guardadas; sube en 260 ms y con menos movimiento aparece de una vez. Queda marcada en `/playlist`, `/vales`, `/recuerdos` y `/guardadas`. Escritorio (≥1024 px): columna lateral tranquila con el botón «Dejar una notica» y esos destinos a la vista bajo «Rincones», sin hoja.
 
 ## Microcopy
 

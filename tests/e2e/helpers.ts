@@ -33,6 +33,16 @@ export async function writeNote(page: Page, text: string, opts: { schedule?: { d
   await page.waitForURL("**/inicio");
 }
 
+/** Abre la hoja de «Rincones» de la barra inferior. */
+export async function openCorners(page: Page) {
+  const sheet = page.getByTestId("corners-sheet");
+  // Antes de hidratar el toque se pierde: se insiste hasta que abra.
+  await expect(async () => {
+    if (!(await sheet.isVisible())) await page.getByTestId("corners-open").click({ timeout: 1000 });
+    await expect(sheet).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 /** Primera apertura de la notica recibida que está cerrada en pantalla (sello, doblez o sobre). */
 export async function openClosedNote(page: Page) {
   await expect(async () => {
