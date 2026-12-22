@@ -18,7 +18,8 @@ const STUBS = {
   '../space-cookies': `export const readActiveSpace = async () => globalThis.fake.cookie;`,
   './env': `export const isPreviewMode = () => false;`,
   // Como unstable_cache: guarda lo que sale bien y no guarda lo que lanza.
-  'next/cache': `export const unstable_cache = (fn, keyParts) => async (...args) => {
+  'next/cache': `export const revalidatePath = (...a) => { (globalThis.fake?.revalidated ?? []).push(a); };
+    export const unstable_cache = (fn, keyParts) => async (...args) => {
       const store = (globalThis.__cacheStore ??= new Map());
       const key = JSON.stringify([keyParts, args]);
       if (store.has(key)) return store.get(key);
@@ -26,6 +27,18 @@ const STUBS = {
       store.set(key, value);
       return value;
     };`,
+  // Para probar app/actions.ts: lo de Next y de la sesión, falsos; los datos, los del repositorio falso.
+  'next/headers': `export const headers = async () => new Headers(globalThis.fake?.requestHeaders ?? {});
+    export const cookies = async () => ({ get: () => undefined, set: () => {}, delete: () => {} });`,
+  'next/navigation': `export const redirect = (to) => { throw new Error('redirect:' + to); };`,
+  '@/lib/env': `export const isPreviewMode = () => false; export const emailLoginEnabled = () => false;`,
+  '@/lib/supabase/server': `export const createSupabaseServerClient = async () => globalThis.fake.client;`,
+  '@/lib/space-cookies': `export const afterSignInPath = () => '/'; export const clearActiveSpace = () => {}; export const forgetInvite = () => {};
+    export const readPendingInvite = () => null; export const rememberInvite = () => {}; export const setActiveSpace = () => {};
+    export const spaceDestination = () => '/';`,
+  '@/lib/data': `import { RepoError } from ${JSON.stringify(new URL('../../lib/data/repo.ts', import.meta.url).href)};
+    export { RepoError };
+    export const getRepo = async () => globalThis.fake.repo;`,
   'web-push': `export const setVapidDetails = () => { if (globalThis.fake.vapidError) throw new Error('vapid'); };
     export const sendNotification = async (sub, payload, options) => { globalThis.fake.sent.push({ endpoint: sub.endpoint, options }); };`,
 };
@@ -33,6 +46,10 @@ const STUBS = {
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (Object.hasOwn(STUBS, specifier)) return { url: `stub:${specifier}`, shortCircuit: true };
+    if (specifier.startsWith('@/') && context.parentURL?.endsWith('.ts')) {
+      const url = new URL(`../../${specifier.slice(2)}.ts`, import.meta.url);
+      if (existsSync(url)) return { url: url.href, shortCircuit: true };
+    }
     if (specifier.startsWith('.') && context.parentURL?.endsWith('.ts')) {
       const url = new URL(`${specifier}.ts`, context.parentURL);
       if (existsSync(url)) return { url: url.href, shortCircuit: true };
@@ -70,6 +87,9 @@ const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EM
 const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
 const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok-short.ts');
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
+const { dedicationSchema } = await import('../../lib/validation.ts');
+const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX } = await import('../../lib/playlist.ts');
+const { dedicateSongAction, deleteDedicationAction } = await import('../../app/actions.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
 function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () => false } = {}) {
@@ -1420,4 +1440,399 @@ test('foto: GIF, APNG y WebP animado se envían tal cual; lo fijo se puede reduc
   assert.equal(mustKeepOriginal(bytes([0xff, 0xd8, 0xff, 0xe0], zeros(8))), false);
   assert.equal(mustKeepOriginal(bytes([0x89], 'PNG')), false, 'cortado');
   assert.equal(mustKeepOriginal(new Uint8Array()), false);
+});
+
+// ------------------------------------------------------ Nuestra playlist
+
+const SPACE_UUID = '33333333-3333-4333-8333-333333333333';
+const PL_YT = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+const PL_SP = 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC';
+const PL_TT = 'https://www.tiktok.com/@alguien/video/7234567890123456789';
+
+test('playlist: la dedicatoria solo acepta YouTube o Spotify y guarda el enlace canónico', () => {
+  const ok = (musicUrl, message = '') => dedicationSchema.safeParse({ spaceId: SPACE_UUID, musicUrl, message });
+  assert.equal(ok(PL_YT).data.musicUrl, PL_YT);
+  assert.equal(ok('https://youtu.be/dQw4w9WgXcQ?si=rastreo&t=3').data.musicUrl, PL_YT);
+  assert.equal(ok('https://m.youtube.com/watch?v=dQw4w9WgXcQ').data.musicUrl, PL_YT);
+  assert.equal(ok('https://open.spotify.com/intl-es/track/4uLU6hMCjMI75M1A2tKUQC?si=abc').data.musicUrl, PL_SP);
+  // Texto compartido desde la app: se extrae el primer enlace.
+  assert.equal(ok(`Mira esta canción: ${PL_SP}?si=xyz ¡te la dedico!`).data.musicUrl, PL_SP);
+  for (const bad of [PL_TT, 'https://example.com/cancion.mp3', 'http://www.youtube.com/watch?v=dQw4w9WgXcQ', 'hola', '', 'javascript:alert(1)',
+    'https://www.youtube.com/@canal', 'https://open.spotify.com/user/alguien']) {
+    assert.equal(ok(bad).success, false, bad);
+  }
+  assert.match(ok(PL_TT).error.issues[0].message, /YouTube o Spotify/);
+});
+
+test('playlist: el mensaje de la dedicatoria es opcional, de una línea y de hasta 140', () => {
+  const parse = (message) => dedicationSchema.safeParse({ spaceId: SPACE_UUID, musicUrl: PL_YT, message });
+  assert.equal(parse('').data.message, null);
+  assert.equal(parse('   ').data.message, null);
+  assert.equal(parse(undefined).data.message, null);
+  assert.equal(parse('Para ti\n\n  hoy').data.message, 'Para ti hoy');
+  assert.equal(parse('a'.repeat(140)).success, true);
+  const long = parse('a'.repeat(141));
+  assert.equal(long.success, false);
+  assert.match(long.error.issues[0].message, /140/);
+  assert.equal(dedicationSchema.safeParse({ spaceId: 'no-uuid', musicUrl: PL_YT, message: '' }).success, false);
+});
+
+test('playlist: el mensaje de la dedicatoria se cuenta en puntos de código, como en la base', () => {
+  const parse = (message) => dedicationSchema.safeParse({ spaceId: SPACE_UUID, musicUrl: PL_YT, message });
+  assert.equal(parse('😀'.repeat(140)).success, true, '140 emojis son 280 unidades UTF-16 y valen');
+  assert.equal(parse('😀'.repeat(141)).success, false);
+});
+
+test('playlist: playlistSong deja solo YouTube y Spotify', () => {
+  assert.equal(playlistSong(PL_YT).provider, 'youtube');
+  assert.equal(playlistSong(PL_SP).provider, 'spotify');
+  assert.equal(playlistSong(PL_TT), null);
+  assert.equal(playlistSong('https://example.com/x'), null);
+  assert.equal(playlistSong(null), null);
+  assert.equal(playlistSong(undefined), null);
+});
+
+test('playlist: el texto de una notica se muestra en una línea y se recorta a 140', () => {
+  assert.equal(noteMessage('  Hola\n\n  mundo  '), 'Hola mundo');
+  assert.equal(noteMessage('   \n  '), null);
+  const out = noteMessage('x'.repeat(300));
+  assert.equal(out.length, 140);
+  assert.ok(out.endsWith('…'));
+});
+
+test('playlist: el recorte cuenta puntos de código: un emoji vale uno y nunca se parte', () => {
+  const points = (text) => Array.from(text).length;
+  // 200 emojis (400 unidades UTF-16): quedan 139 y los puntos suspensivos.
+  const long = noteMessage('😀'.repeat(200));
+  assert.equal(points(long), 140);
+  assert.equal(long, `${'😀'.repeat(139)}…`);
+  assert.doesNotMatch(long, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/, 'sin mitades de un par suplente');
+  // Justo 140 puntos de código (280 unidades): no se toca.
+  assert.equal(noteMessage('🎵'.repeat(140)), '🎵'.repeat(140));
+  assert.equal(points(noteMessage('🎵'.repeat(141))), 140);
+  // Se corta en un espacio: no queda uno antes de los puntos suspensivos.
+  assert.equal(noteMessage(`${'a'.repeat(138)} 🎶🎶🎶`), `${'a'.repeat(138)}…`);
+  assert.equal(clipCodePoints('a😀b', 2), 'a😀');
+  assert.equal(clipCodePoints('abc', 5), 'abc');
+});
+
+test('playlist: noteMessage da lo mismo que space_playlist() en la base (casos compartidos con supabase/tests)', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../supabase/tests/fixtures/playlist-messages.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 10);
+  for (const c of cases) assert.equal(noteMessage(c.content), c.message, c.name);
+});
+
+const PL_NOW = Date.parse('2026-12-21T12:00:00Z');
+const note = (extra) => ({ id: 'n', authorId: 'bea', recipientId: ME, content: 'Una canción', musicUrl: PL_SP, status: 'sent', deliveredAt: '2026-12-20T00:00:00Z', ...extra });
+const ids = (list) => list.map((e) => e.id);
+
+test('playlist: una recibida sin abrir no adelanta su canción; abierta, sí', () => {
+  const received = note({ id: 'recibida' });
+  assert.deepEqual(notePlaylistEntries([received], ME, new Set(), PL_NOW), []);
+  assert.deepEqual(notePlaylistEntries([received], ME, new Set(['otra']), PL_NOW), []);
+  const [entry] = notePlaylistEntries([received], ME, new Set(['recibida']), PL_NOW);
+  assert.deepEqual([entry.source, entry.noteId, entry.authorId, entry.musicUrl, entry.message], ['note', 'recibida', 'bea', PL_SP, 'Una canción']);
+});
+
+test('playlist: quien escribe ve la canción de lo que envió, sin esperar a que la abran', () => {
+  const sent = note({ id: 'enviada', authorId: ME, recipientId: 'bea' });
+  assert.deepEqual(ids(notePlaylistEntries([sent], ME, new Set(), PL_NOW)), ['enviada']);
+  // Y la otra persona, mientras no la abra, no la ve en su lista.
+  assert.deepEqual(notePlaylistEntries([sent], 'bea', new Set(), PL_NOW), []);
+});
+
+test('playlist: borradores y programadas no salen, ni para quien las escribió', () => {
+  const list = [
+    note({ id: 'borrador', authorId: ME, recipientId: 'bea', status: 'draft', deliveredAt: null }),
+    note({ id: 'borrador-con-fecha', authorId: ME, recipientId: 'bea', status: 'draft', deliveredAt: '2026-12-20T00:00:00Z' }),
+    note({ id: 'programada', authorId: ME, recipientId: 'bea', deliveredAt: '2026-12-25T00:00:00Z' }),
+    note({ id: 'sin-entrega', authorId: ME, recipientId: 'bea', deliveredAt: null }),
+    note({ id: 'programada-recibida', deliveredAt: '2026-12-25T00:00:00Z' }),
+  ];
+  assert.deepEqual(notePlaylistEntries(list, ME, new Set(list.map((n) => n.id)), PL_NOW), []);
+  // Cuando llega la hora, sí.
+  assert.deepEqual(ids(notePlaylistEntries(list.slice(2, 3), ME, new Set(), Date.parse('2026-12-25T00:00:01Z'))), ['programada']);
+});
+
+test('playlist: solo canciones de YouTube y Spotify, y nada de noticas ajenas', () => {
+  const list = [
+    note({ id: 'tiktok', musicUrl: PL_TT }),
+    note({ id: 'otra-web', musicUrl: 'https://example.com/a.mp3' }),
+    note({ id: 'sin-enlace', musicUrl: null }),
+    note({ id: 'youtube', musicUrl: PL_YT }),
+    note({ id: 'ajena', authorId: 'ana', recipientId: 'bea' }),
+    note({ id: 'ajena-para-mi-pareja', authorId: 'bea', recipientId: 'ana' }),
+  ];
+  const opened = new Set(list.map((n) => n.id));
+  assert.deepEqual(ids(notePlaylistEntries(list, ME, opened, PL_NOW)), ['youtube']);
+});
+
+const plRow = (extra) => ({ source: 'dedication', id: 'x', note_id: null, author_id: 'bea', music_url: PL_YT, message: 'Hola', created_at: '2026-12-20T00:00:00Z', ...extra });
+const plEntry = (id, at, source = 'dedication', musicUrl = PL_YT) => ({ id, source, noteId: source === 'note' ? id : null, authorId: ME, musicUrl, message: null, at });
+const plRows = (entries, limit = PLAYLIST_PAGE) => playlistFromRows(playlistRowsFor(entries, limit), limit);
+
+test('playlist: se juntan de la más nueva a la más vieja, con orden estable', () => {
+  const page = plRows([
+    plEntry('d1', '2026-12-01T00:00:00Z'), plEntry('d2', '2026-12-10T00:00:00Z'), plEntry('dx', '2026-12-05T00:00:00Z'),
+    plEntry('n1', '2026-12-05T00:00:00Z', 'note'), plEntry('n2', '2026-12-15T00:00:00Z', 'note'),
+  ]);
+  assert.deepEqual(ids(page.entries), ['n2', 'd2', 'dx', 'n1', 'd1']);
+  assert.equal(page.more, false);
+  assert.deepEqual(plRows([]), { entries: [], more: false });
+});
+
+test('playlist: el desempate es el de la base, al microsegundo y luego por id', () => {
+  // La base devuelve microsegundos; JavaScript solo tiene milisegundos: el resto se compara aparte.
+  const a = plRow({ id: 'b', created_at: '2026-12-20T00:00:00.123456+00:00' });
+  const b = plRow({ id: 'a', created_at: '2026-12-20T00:00:00.123789+00:00' });
+  const c = plRow({ id: 'c', created_at: '2026-12-20T00:00:00.123456+00:00' });
+  assert.deepEqual(ids(playlistFromRows([a, b, c]).entries), ['a', 'b', 'c'], 'más nueva al microsegundo; si empatan, id ascendente');
+  assert.deepEqual(ids(playlistFromRows([c, a, b]).entries), ['a', 'b', 'c'], 'no depende del orden de llegada');
+  assert.deepEqual(ids(playlistFromRows([plRow({ id: 'z', created_at: '2026-12-20T00:00:00+00:00' }), plRow({ id: 'y', created_at: '2026-12-20T00:00:00.5+00:00' })]).entries), ['y', 'z']);
+  const u1 = '0b3f6a52-0000-4000-8000-000000000001';
+  const u2 = 'f1e2d3c4-0000-4000-8000-000000000001';
+  assert.deepEqual(ids(playlistFromRows([plRow({ id: u2 }), plRow({ id: u1 })]).entries), [u1, u2], 'los uuid en minúsculas ordenan igual que en la base');
+});
+
+test('playlist: cuántas se muestran y cuántas se piden a la base', () => {
+  assert.equal(playlistLimit(undefined), 100);
+  assert.equal(playlistLimit('200'), 200);
+  assert.equal(playlistLimit('250'), 200, 'en pasos de una página');
+  assert.equal(playlistLimit('500'), 500);
+  assert.equal(playlistLimit('9999'), 500);
+  for (const bad of ['0', '-5', 'abc', '', '1e3', '100.5', '99999999', ['200']]) assert.equal(playlistLimit(bad), 100, String(bad));
+  assert.equal(playlistFetchSize(100), 200, 'se pide el doble');
+  assert.equal(playlistFetchSize(500), PLAYLIST_FETCH_MAX);
+  assert.equal(playlistFetchSize(10_000), PLAYLIST_FETCH_MAX);
+  assert.equal(playlistFetchSize(0), 200);
+  assert.equal(PLAYLIST_MAX, 500);
+});
+
+test('playlist: más de 100 se recortan a lo pedido y avisan que hay más; con «Ver más» se llega a las viejas', () => {
+  const many = Array.from({ length: 150 }, (_, i) => plEntry(`d${String(i).padStart(3, '0')}`, new Date(PL_NOW - i * 60000).toISOString()));
+  const old = plEntry('vieja', '2026-06-01T00:00:00Z', 'note', PL_SP);
+  const all = [...many, old];
+  const first = plRows(all, 100);
+  assert.equal(first.entries.length, 100);
+  assert.equal(first.more, true);
+  assert.ok(!ids(first.entries).includes('vieja'), 'la notica vieja queda más allá de la primera página');
+  const second = plRows(all, 200);
+  assert.equal(second.entries.length, 151);
+  assert.equal(second.more, false);
+  assert.equal(second.entries.at(-1).id, 'vieja');
+  assert.deepEqual(ids(second.entries).slice(0, 100), ids(first.entries), 'la primera página es el inicio de la segunda');
+  assert.equal(plRows(many.slice(0, 100), 100).more, false, 'justo 100: no hay más');
+  assert.equal(playlistFromRows([], 100).more, false);
+});
+
+test('playlist: los enlaces que no se pueden incrustar no se comen el cupo', () => {
+  const channel = 'https://www.youtube.com/@canaldemusica';
+  const junk = Array.from({ length: 60 }, (_, i) => plEntry(`j${i}`, new Date(PL_NOW - i * 1000).toISOString(), 'dedication', channel));
+  const songs = Array.from({ length: 100 }, (_, i) => plEntry(`s${String(i).padStart(3, '0')}`, new Date(PL_NOW - 3_600_000 - i * 1000).toISOString()));
+  // Las 60 «basura» son las más nuevas: sin pedir de más, la página quedaría con 40 canciones.
+  const page = plRows([...junk, ...songs], 100);
+  assert.equal(page.entries.length, 100);
+  assert.ok(page.entries.every((e) => e.id.startsWith('s')));
+  assert.equal(page.more, false, 'se pidió de más y no sobró nada');
+  // Si la base devuelve todo lo que se le pidió, puede haber más aunque no sobre nada.
+  const full = Array.from({ length: 200 }, (_, i) => plRow({ id: `j${i}`, music_url: channel }));
+  assert.deepEqual(playlistFromRows(full, 100), { entries: [], more: true });
+});
+
+test('playlist: lo que devuelve la base se vuelve a revisar y no se confía en formas raras', () => {
+  const page = playlistFromRows([
+    plRow({ id: 'ok' }),
+    plRow({ id: 'tiktok', music_url: PL_TT }),
+    plRow({ id: 'fuente-rara', source: 'otra' }),
+    plRow({ id: 'sin-fecha', created_at: null }),
+    plRow({ id: 'fecha-rota', created_at: 'ayer' }),
+    plRow({ id: 'sin-autor', author_id: undefined }),
+    plRow({ id: 'nota', source: 'note', note_id: 'nota-1', message: 'y'.repeat(500), created_at: '2026-12-21T00:00:00Z' }),
+    plRow({ id: 'emoji', message: '😀'.repeat(300), created_at: '2026-12-18T00:00:00Z' }),
+    plRow({ id: 'vacio', message: '', created_at: '2026-12-19T00:00:00Z' }),
+  ]);
+  const out = page.entries;
+  assert.deepEqual(ids(out), ['nota', 'ok', 'vacio', 'emoji']);
+  assert.equal(out[0].noteId, 'nota-1');
+  assert.equal(out[0].message.length, 140);
+  assert.equal(out[1].noteId, null);
+  assert.equal(out[2].message, null);
+  assert.equal(out[3].message, '😀'.repeat(140), 'el recorte cuenta puntos de código, no unidades UTF-16');
+  assert.deepEqual(playlistFromRows(null), { entries: [], more: false });
+  assert.deepEqual(playlistFromRows(undefined), { entries: [], more: false });
+});
+
+test('playlist: las noticas archivadas siguen en la lista, y las repetidas también', () => {
+  // Archivar es un orden personal de quien escribe: no retira la canción (no hay campo que lo diga a la playlist).
+  const archived = { ...note({ id: 'archivada', authorId: ME, recipientId: 'bea', musicUrl: PL_YT }), authorArchivedAt: '2026-12-20T10:00:00Z' };
+  const twin = note({ id: 'gemela', authorId: ME, recipientId: 'bea', musicUrl: PL_YT, deliveredAt: '2026-12-19T00:00:00Z' });
+  const dedication = { id: 'dedicada', source: 'dedication', noteId: null, authorId: 'bea', musicUrl: PL_YT, message: 'La misma', at: '2026-12-18T00:00:00Z' };
+  const fromNotes = notePlaylistEntries([archived, twin], ME, new Set(), PL_NOW);
+  assert.deepEqual(ids(fromNotes), ['archivada', 'gemela']);
+  // La misma canción dos veces (en dos noticas y como dedicatoria) son tres entradas: no se deduplica.
+  const page = plRows([...fromNotes, dedication]);
+  assert.deepEqual(ids(page.entries), ['archivada', 'gemela', 'dedicada']);
+  assert.ok(page.entries.every((e) => e.musicUrl === PL_YT));
+  // Y una dedicatoria repetida de la misma persona también.
+  assert.equal(plRows([dedication, { ...dedication, id: 'otra-vez', at: '2026-12-18T00:00:01Z' }]).entries.length, 2);
+});
+
+function playlistClient(rows) {
+  const client = world();
+  const original = client.rpc;
+  client.rpc = async (name, args) => {
+    if (name !== 'space_playlist') return original(name, args);
+    client.log.push({ table: 'rpc:space_playlist', op: 'rpc', payload: args, filters: [] });
+    return { data: typeof rows === 'function' ? rows(args) : rows, error: null };
+  };
+  return client;
+}
+
+test('repo: la playlist se pide con una sola consulta, acotada al espacio activo y con el doble de lo que se muestra', async () => {
+  const client = playlistClient([
+    { source: 'dedication', id: 'd', note_id: null, author_id: 'bea', music_url: PL_YT, message: 'Para ti', created_at: '2026-12-20T00:00:00Z' },
+    { source: 'note', id: 'n', note_id: 'n', author_id: ME, music_url: PL_TT, message: null, created_at: '2026-12-21T00:00:00Z' },
+  ]);
+  const repo = await SupabaseRepo.create();
+  const page = await repo.listPlaylist();
+  assert.deepEqual(ids(page.entries), ['d'], 'lo que no es YouTube ni Spotify no sale aunque la base lo devuelva');
+  assert.equal(page.more, false);
+  const calls = client.log.filter((q) => q.table === 'rpc:space_playlist');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].payload, { p_space: B, p_limit: 200 });
+  assert.deepEqual(client.log.filter((q) => q.table === 'dedications' || q.table === 'notes'), [], 'no lee tablas por su cuenta');
+  await repo.listPlaylist(300);
+  assert.equal(client.log.filter((q) => q.table === 'rpc:space_playlist').at(-1).payload.p_limit, 600);
+  await repo.listPlaylist(100_000);
+  assert.equal(client.log.filter((q) => q.table === 'rpc:space_playlist').at(-1).payload.p_limit, PLAYLIST_FETCH_MAX, 'nunca más de lo que la base acepta');
+});
+
+test('repo: la playlist corta después de quitar lo que no se puede incrustar', async () => {
+  const channel = 'https://www.youtube.com/@canaldemusica';
+  const rows = [
+    ...Array.from({ length: 60 }, (_, i) => ({ source: 'dedication', id: `j${i}`, note_id: null, author_id: 'bea', music_url: channel, message: null, created_at: new Date(PL_NOW - i * 1000).toISOString() })),
+    ...Array.from({ length: 130 }, (_, i) => ({ source: 'dedication', id: `s${String(i).padStart(3, '0')}`, note_id: null, author_id: 'bea', music_url: PL_YT, message: null, created_at: new Date(PL_NOW - 3_600_000 - i * 1000).toISOString() })),
+  ];
+  playlistClient(rows);
+  const repo = await SupabaseRepo.create();
+  const page = await repo.listPlaylist(100);
+  assert.equal(page.entries.length, 100, 'los 60 enlaces de canal no se comen el cupo');
+  assert.equal(page.more, true, 'sobraron 30 canciones');
+  assert.ok(page.entries.every((e) => e.id.startsWith('s')));
+});
+
+test('repo: la vista previa y Supabase dan la misma página con lo mismo', async () => {
+  // Misma lista de entradas visibles → mismas filas → misma página, sea quien sea el repositorio.
+  const entries = [
+    plEntry('d1', '2026-12-10T00:00:00Z'), plEntry('d2', '2026-12-12T00:00:00Z'),
+    plEntry('n1', '2026-12-11T00:00:00Z', 'note', PL_SP), plEntry('canal', '2026-12-13T00:00:00Z', 'dedication', 'https://www.youtube.com/@canal'),
+  ];
+  const rows = playlistRowsFor(entries, 2);
+  playlistClient(() => rows);
+  const repo = await SupabaseRepo.create();
+  const viaSupabase = await repo.listPlaylist(100);
+  assert.deepEqual(viaSupabase, playlistFromRows(rows, 100));
+  assert.deepEqual(ids(viaSupabase.entries), ['d2', 'n1', 'd1']);
+});
+
+test('repo: si la playlist no carga, se dice en vez de mostrarla vacía', async () => {
+  const client = world();
+  client.rpc = async () => ({ data: null, error: { code: '57014', message: 'tiempo agotado' } });
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.listPlaylist(), (e) => e.userMessage === 'No pudimos cargar la playlist. Inténtalo nuevamente.');
+});
+
+test('repo: dedicar guarda lo propio en el espacio activo y no avisa por push', async () => {
+  const client = world();
+  const repo = await SupabaseRepo.create();
+  const out = await repo.createDedication({ spaceId: B, musicUrl: PL_YT, message: 'Para ti' });
+  assert.equal(out.id, 'nueva');
+  const insert = client.log.find((q) => q.table === 'dedications' && q.op === 'insert');
+  assert.deepEqual(insert.payload, { space_id: B, author_id: ME, music_url: PL_YT, message: 'Para ti' });
+  assert.deepEqual(globalThis.fake.pushes, []);
+});
+
+test('repo: no se dedica en un espacio que dejó de ser el activo, en pausa, ni sin pareja', async () => {
+  let client = world();
+  let repo = await SupabaseRepo.create();
+  await assert.rejects(repo.createDedication({ spaceId: A, musicUrl: PL_YT, message: null }), (e) => e.userMessage === STALE_SPACE);
+  assert.deepEqual(writes(client), []);
+
+  client = world({ pauses: [{ space_id: B, user_id: 'bea' }] });
+  repo = await SupabaseRepo.create();
+  await assert.rejects(repo.createDedication({ spaceId: B, musicUrl: PL_YT, message: null }), (e) => e.userMessage === PAUSED_SPACE);
+  await assert.rejects(repo.deleteDedication('d1'), (e) => e.userMessage === PAUSED_SPACE);
+  assert.deepEqual(writes(client), []);
+
+  client = world();
+  client.tables.space_members = client.tables.space_members.filter((m) => !(m.space_id === B && m.user_id === 'bea'));
+  repo = await SupabaseRepo.create();
+  await assert.rejects(repo.createDedication({ spaceId: B, musicUrl: PL_YT, message: null }), (e) => e.userMessage === 'Todavía no hay nadie más en tu rinconcito.');
+  assert.deepEqual(writes(client), []);
+});
+
+test('repo: quitar una dedicatoria solo alcanza las propias del espacio activo', async () => {
+  const client = world();
+  client.tables.dedications = [
+    { id: 'mia', space_id: B, author_id: ME },
+    { id: 'de-bea', space_id: B, author_id: 'bea' },
+    { id: 'de-otro-espacio', space_id: A, author_id: ME },
+  ];
+  const repo = await SupabaseRepo.create();
+  for (const id of ['de-bea', 'de-otro-espacio', 'no-existe']) {
+    await assert.rejects(repo.deleteDedication(id), (e) => e.userMessage === 'Esa canción no es tuya o ya no existe.', id);
+  }
+  assert.equal(client.tables.dedications.length, 3);
+  await repo.deleteDedication('mia');
+  assert.deepEqual(client.tables.dedications.map((d) => d.id), ['de-bea', 'de-otro-espacio']);
+});
+
+function actionRepo() {
+  const calls = [];
+  globalThis.fake = { client: null, cookie: B, pushes: [], sent: [], revalidated: [], requestHeaders: {}, repo: {
+    createDedication: async (input) => { calls.push(['create', input]); return { id: 'nueva' }; },
+    deleteDedication: async (id) => { calls.push(['delete', id]); },
+  } };
+  return calls;
+}
+
+test('acción: dedicar valida antes de tocar el repositorio y guarda la canción canónica', async () => {
+  const calls = actionRepo();
+  const bad = await dedicateSongAction({ spaceId: SPACE_UUID, musicUrl: PL_TT, message: '' });
+  assert.deepEqual(bad, { ok: false, error: 'Solo se pueden dedicar canciones de YouTube o Spotify.' });
+  assert.equal((await dedicateSongAction({ spaceId: 'x', musicUrl: PL_YT, message: '' })).ok, false);
+  assert.equal((await dedicateSongAction(null)).ok, false);
+  assert.deepEqual(calls, []);
+  const ok = await dedicateSongAction({ spaceId: SPACE_UUID, musicUrl: `Escúchala ${PL_SP}?si=1`, message: '  Para ti  ' });
+  assert.deepEqual(ok, { ok: true, id: 'nueva' });
+  assert.deepEqual(calls, [['create', { spaceId: SPACE_UUID, musicUrl: PL_SP, message: 'Para ti' }]]);
+  assert.equal(globalThis.fake.revalidated.length, 1);
+});
+
+test('acción: un fallo del repositorio llega como mensaje y no como excepción', async () => {
+  actionRepo();
+  const { RepoError } = await import('../../lib/data/repo.ts');
+  globalThis.fake.repo.createDedication = async () => { throw new RepoError('x', 'Todavía no hay nadie más en tu rinconcito.'); };
+  assert.deepEqual(await dedicateSongAction({ spaceId: SPACE_UUID, musicUrl: PL_YT, message: '' }), { ok: false, error: 'Todavía no hay nadie más en tu rinconcito.' });
+  globalThis.fake.repo.createDedication = async () => { throw new Error('boom'); };
+  const unknown = await dedicateSongAction({ spaceId: SPACE_UUID, musicUrl: PL_YT, message: '' });
+  assert.deepEqual(unknown, { ok: false, error: 'No pudimos guardar la canción. Inténtalo nuevamente.' });
+});
+
+test('acción: dedicar tiene un tope por hora y por origen', async () => {
+  actionRepo();
+  globalThis.fake.requestHeaders = { 'x-forwarded-for': '203.0.113.77, 10.0.0.1' };
+  const input = { spaceId: SPACE_UUID, musicUrl: PL_YT, message: '' };
+  for (let i = 0; i < 30; i++) assert.equal((await dedicateSongAction(input)).ok, true, `intento ${i + 1}`);
+  assert.deepEqual(await dedicateSongAction(input), { ok: false, error: 'Demasiadas canciones seguidas. Intenta en un rato.' });
+  globalThis.fake.requestHeaders = { 'x-forwarded-for': '203.0.113.78' };
+  assert.equal((await dedicateSongAction(input)).ok, true, 'otro origen no comparte el tope');
+});
+
+test('acción: quitar una dedicatoria exige un id válido', async () => {
+  const calls = actionRepo();
+  assert.equal((await deleteDedicationAction('no-es-uuid')).ok, false);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await deleteDedicationAction(SPACE_UUID), { ok: true });
+  assert.deepEqual(calls, [['delete', SPACE_UUID]]);
 });

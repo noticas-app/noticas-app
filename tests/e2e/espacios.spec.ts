@@ -82,13 +82,20 @@ test("una cuenta nueva crea su espacio y comparte la invitación", async ({ page
   // También se puede invitar desde Inicio; la anterior queda anulada.
   await page.getByTestId("create-invitation").click();
   await expect(page.getByTestId("invite-code")).not.toHaveText(code);
-  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/vales", "/perfil"]) {
+  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/vales", "/playlist", "/perfil"]) {
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
     await expect(page.getByRole("main")).toBeVisible();
     await expect(page.getByText(/Iván|Laura|Vi este café/)).toHaveCount(0);
     await noHorizontalOverflow(page);
   }
+  // Sola en su espacio, la playlist está vacía y explica por qué todavía no se puede dedicar.
+  await page.goto("/playlist");
+  await expect(page.getByTestId("playlist-alone")).toContainText("Cuando la otra persona llegue");
+  await expect(page.getByTestId("dedicate-open")).toHaveCount(0);
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await expect(page.getByTestId("playlist-entry")).toHaveCount(0);
+  await noHorizontalOverflow(page);
   await expectNoSeriousViolations(page);
   expect(errors).toEqual([]);
 });
@@ -174,10 +181,14 @@ test("con dos espacios, cada pantalla muestra solo el activo", async ({ browser 
   await expect(laura.getByTestId("space-option")).toHaveCount(2);
   await expectNoSeriousViolations(laura);
 
-  for (const path of ["/noticas", "/noticas?ver=sobres", "/guardadas", "/recuerdos"]) {
+  for (const path of ["/noticas", "/noticas?ver=sobres", "/guardadas", "/recuerdos", "/playlist"]) {
     await laura.goto(path);
     await expect(laura.getByText(/Vi este café|café de la 45|Ver una película en casa|Cuando tengas un día difícil/), path).toHaveCount(0);
   }
+  // La playlist de Iván y Laura (dedicatorias y canciones de noticas) no se cuela en el espacio de Sam.
+  await laura.goto("/playlist");
+  await expect(laura.getByTestId("playlist-entry")).toHaveCount(0);
+  await expect(laura.getByText("trancón")).toHaveCount(0);
   // «Un café, yo invito» también es una idea sugerida: se cuentan los vales.
   await laura.goto("/vales");
   await expect(laura.getByTestId("voucher")).toHaveCount(0);

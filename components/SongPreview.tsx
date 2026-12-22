@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
 import { SONG_PROVIDER_NAME, type Song, type SongMeta } from "@/lib/song";
 import { IconClose, IconMusic, IconPlay, IconSpotify, IconTikTok, IconYouTube } from "./icons";
 
@@ -18,6 +18,9 @@ import { IconClose, IconMusic, IconPlay, IconSpotify, IconTikTok, IconYouTube } 
  * y la franja de abajo (56 px) miden lo mismo antes y después del toque, así
  * que nada salta. El texto se dibuja siempre como texto de React.
  */
+
+/** Aviso entre reproductores: al empezar uno, los demás de la página se cierran (en la playlist hay muchos). */
+const PLAY_EVENT = "noticas:song-play";
 
 // Qué es lo que se va a escuchar (Spotify no trae autor, así que el subtítulo de la tarjeta lo dice).
 const SPOTIFY_KIND: Record<string, string> = {
@@ -66,7 +69,7 @@ function matching(meta: SongMeta | null, song: Song) {
  * <iframe> no depende de ellos: si la persona toca «Reproducir» antes de que
  * lleguen, el reproductor no se destruye ni se reinicia.
  */
-export function SongPreview({ url, song, meta }: { url: string; song: Song; meta: Promise<SongMeta | null> }) {
+export function SongPreview({ url, song, meta, className = "mt-6" }: { url: string; song: Song; meta: Promise<SongMeta | null>; className?: string }) {
   const [resolved, setResolved] = useState<SongMeta | null>(null);
   useEffect(() => {
     let live = true;
@@ -85,7 +88,23 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
     moveFocus.current = false;
     (playing ? frame.current : playButton.current)?.focus({ preventScroll: true });
   }, [playing]);
-  const toggle = (next: boolean) => { moveFocus.current = true; setPlaying(next); };
+  const playerId = useId();
+  const toggle = (next: boolean) => {
+    moveFocus.current = true;
+    setPlaying(next);
+    if (next) window.dispatchEvent(new CustomEvent(PLAY_EVENT, { detail: playerId }));
+  };
+  // Si otro reproductor de la página arranca, este se cierra sin mover el foco.
+  useEffect(() => {
+    if (!playing) return;
+    const onOther = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === playerId) return;
+      moveFocus.current = false;
+      setPlaying(false);
+    };
+    window.addEventListener(PLAY_EVENT, onOther);
+    return () => window.removeEventListener(PLAY_EVENT, onOther);
+  }, [playing, playerId]);
 
   // Escape cierra el reproductor cuando el foco está en nuestra página (dentro del iframe
   // las teclas son del proveedor y no llegan hasta aquí).
@@ -95,7 +114,8 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-      toggle(false);
+      moveFocus.current = true;
+      setPlaying(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -104,7 +124,7 @@ export function SongPreview({ url, song, meta }: { url: string; song: Song; meta
   const provider = SONG_PROVIDER_NAME[song.provider];
   return (
     <figure
-      className={`@container mt-6 overflow-hidden rounded-[14px] border border-ink/12 bg-paper/80 shadow-[0_1px_0_rgb(84_62_40/.08)] ${song.provider === "tiktok" ? TIKTOK_FIGURE : ""}`}
+      className={`@container ${className} overflow-hidden rounded-[14px] border border-ink/12 bg-paper/80 shadow-[0_1px_0_rgb(84_62_40/.08)] ${song.provider === "tiktok" ? TIKTOK_FIGURE : ""}`}
       data-testid="song-preview"
       data-provider={song.provider}
       data-state={playing ? "playing" : "card"}

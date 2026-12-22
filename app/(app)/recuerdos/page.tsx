@@ -3,7 +3,8 @@ import { getRepo } from "@/lib/data";
 import { formatDateOnly } from "@/lib/time";
 import { musicLabel } from "@/components/NoteSheet";
 import { tilt } from "@/components/paper";
-import { IlluCamera, IlluTicket, MemoryArt } from "@/components/illustrations";
+import { IlluCamera, IlluRecord, IlluTicket, MemoryArt } from "@/components/illustrations";
+import { LinkPending } from "@/components/LinkPending";
 import { getSensory } from "@/lib/sensory-server";
 import Link from "next/link";
 
@@ -75,15 +76,26 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
 
       <PlansBox spaceId={viewer.spaceId} paused={viewer.space.paused} plans={plans} meId={viewer.me.id} />
 
-      {prefs.vales && (
-        <Link href="/vales" className="paper paper-mantequilla p-postit lift press flex max-w-md items-center gap-4 p-4" data-testid="vales-link">
-          <IlluTicket size={64} />
+      <div className="flex flex-col gap-6">
+        <Link href="/playlist" className="paper paper-azul p-postit lift press flex max-w-md items-center gap-4 p-4" data-testid="playlist-link">
+          <IlluRecord size={64} />
           <span>
-            <span className="block font-serif text-[1.15rem]">Vales de cariño</span>
-            <span className="meta block text-[0.9rem]">Pequeños detalles para regalarse y usar cuando quieran.</span>
+            <span className="block font-serif text-[1.15rem]">Nuestra playlist</span>
+            <span className="meta block text-[0.9rem]">Las canciones que se dedican y las que llegan en las noticas.</span>
           </span>
+          <LinkPending />
         </Link>
-      )}
+
+        {prefs.vales && (
+          <Link href="/vales" className="paper paper-mantequilla p-postit lift press flex max-w-md items-center gap-4 p-4" data-testid="vales-link">
+            <IlluTicket size={64} />
+            <span>
+              <span className="block font-serif text-[1.15rem]">Vales de cariño</span>
+              <span className="meta block text-[0.9rem]">Pequeños detalles para regalarse y usar cuando quieran.</span>
+            </span>
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

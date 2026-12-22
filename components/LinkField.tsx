@@ -13,6 +13,7 @@ import { LinkHint } from "./LinkHint";
  */
 export function LinkField({
   value, onChange, problem, label = "Enlace", testId, className = "",
+  placeholder = "Pega un enlace: canción, TikTok, Instagram…", hint = true,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -21,6 +22,9 @@ export function LinkField({
   label?: string;
   testId: string;
   className?: string;
+  placeholder?: string;
+  /** Con `false` no se muestra lo que se detectó (quien lo usa pone su propia línea). */
+  hint?: boolean;
 }) {
   const id = useId();
   const errorId = `${id}-error`;
@@ -39,14 +43,14 @@ export function LinkField({
           const link = extractLink(pasted);
           if (link !== pasted) { e.preventDefault(); onChange(link); }
         }}
-        placeholder="Pega un enlace: canción, TikTok, Instagram…"
+        placeholder={placeholder}
         aria-invalid={problem !== null}
         aria-describedby={problem ? errorId : undefined}
         className="mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40 aria-invalid:border-terracota-ink"
         data-testid={testId}
       />
       {problem && <p id={errorId} className="mt-1 text-[0.85rem] text-terracota-ink" data-testid="link-problem">{problem}</p>}
-      <LinkHint value={problem ? "" : value} />
+      {hint && <LinkHint value={problem ? "" : value} />}
     </div>
   );
 }

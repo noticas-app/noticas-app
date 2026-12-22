@@ -17,7 +17,7 @@ const NAV = [
 
 function isActive(pathname: string, href: string) {
   if (href === "/noticas") return pathname.startsWith("/noticas") || pathname.startsWith("/notica/") || pathname.startsWith("/guardadas");
-  if (href === "/recuerdos") return pathname.startsWith("/recuerdos") || pathname.startsWith("/vales");
+  if (href === "/recuerdos") return pathname.startsWith("/recuerdos") || pathname.startsWith("/vales") || pathname.startsWith("/playlist");
   return pathname.startsWith(href);
 }
 

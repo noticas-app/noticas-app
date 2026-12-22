@@ -45,12 +45,14 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 - Recuerdos y planes: los dos miembros del espacio.
 - Exportación (`export_my_data`) con `security invoker`: obedece la RLS. Lo recibido que todavía no se ha abierto sale sin texto, enlace ni firma.
 - Efecto de apertura (`notes.opening_effect`): lista cerrada por `check`; una notica entregada no lo cambia.
+- Dedicatorias (`dedications`): las ven los dos miembros del espacio y nadie más; solo se inserta como miembro y como uno mismo (`author_id = auth.uid()`; un trigger `SECURITY DEFINER` lo vuelve a comprobar y fija la hora), solo el autor borra y no hay UPDATE. El enlace lo restringe un `check` a https de YouTube o Spotify, sin espacios ni caracteres de control, y el mensaje a 1-140 caracteres. Límites: 30 por hora y persona y 500 por espacio (con bloqueo, como las demás cuotas). En pausa no se crea ni se quita (`guard_paused_space` y política restrictiva). `anon` no tiene ningún privilegio. Se borran con el espacio y con la cuenta de su autor (la clave foránea es en cascada; no bloquea la purga).
+- Playlist (`space_playlist()`, `security invoker`): corre con la RLS de quien llama y suma a las dedicatorias solo las canciones de noticas ya entregadas (`status = 'sent'` y `delivered_at <= now()`) que quien llama escribió o que recibió y **ya abrió** (existe su fila en `note_reads`). Nunca borradores, programadas ni recibidas sin abrir. Sin sesión no devuelve nada; el límite se acota a 1-1000 (la app pide hasta el doble de lo que muestra, máximo 500); `anon` no puede ejecutarla. `export_my_data` incluye las dedicatorias propias y conserva la ocultación de lo recibido sin abrir.
 
 - Firma: solo la persona edita la suya (`profiles.signature_path`, con `check` de formato y largo). La copia que lleva cada notica la pone un trigger `SECURITY DEFINER` al enviar; el valor que mande el cliente se ignora.
 - Vales: los ven quien regala y quien recibe. Solo quien recibe puede cambiar `status` (y solo esa columna), una vez. Quien regala puede retirarlo mientras no se haya usado. Límite de 20 por hora.
 - Unirse: el formulario envía el código que se estaba mostrando y el servidor lo vuelve a validar; abrir otro enlace en otra pestaña no cambia a qué espacio se entra.
 
-**Verificado:** 78 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; `note_reads` ilegible para el cliente y el visto solo por `note_read_status` (solo la autora, solo si ambas personas lo comparten, y la hora y el permiso de cada lectura los fija la base al leer); edición de una notica entregada limitada a texto y enlace, con `edited_at` fijado por el servidor y bloqueada en pausa; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 60 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron, noticas sin abrir).
+**Verificado:** 108 pruebas en `supabase/tests/` contra PostgreSQL, incluyendo: persona externa no ve nada; destinatario no lee una nota programada antes de tiempo (ni sus adjuntos en Storage); no puede adelantar `delivered_at`; tercer miembro rechazado; `note_reads` ilegible para el cliente y el visto solo por `note_read_status` (solo la autora, solo si ambas personas lo comparten, y la hora y el permiso de cada lectura los fija la base al leer); edición de una notica entregada limitada a texto y enlace, con `edited_at` fijado por el servidor y bloqueada en pausa; `anon` sin acceso; aislamiento entre dos espacios de la misma persona; invitaciones de un solo uso, vencidas, revocadas y concurrentes; cuotas; la actualización desde las tres primeras migraciones sin perder datos; pausa, borrado entre dos, plazos y purga. Además, 92 pruebas en `tests/unit/` con un cliente falso (acotación al espacio activo, avisos, purga de archivos, secreto del cron, noticas sin abrir, playlist y dedicatorias).
 
 ## Noticas recibidas sin abrir
 
@@ -97,6 +99,7 @@ Hasta que la persona la abre, el servidor de la app no le envía el texto, el en
 | Vales | 20 por hora | Trigger en la base y memoria del servidor |
 | Archivos | 300 por persona, 8 MB cada uno | Storage |
 | Recuerdos / planes | 500 / 200 por espacio | Trigger en la base |
+| Canciones dedicadas | 30 por hora y persona, 500 por espacio | Trigger en la base (y memoria del servidor: 30 por hora) |
 | Suscripciones push | 10 por persona (rota la más antigua) | Trigger en la base |
 | Avisos por notica | uno al entregarla y uno por la primera reacción | `notified_at`, `reaction_notified_at` |
 | Pedir / verificar código por correo | 5 / 10 cada 15 min | Memoria del servidor (por instancia) |
@@ -137,4 +140,6 @@ El servidor solo envía a los servicios de push de Chrome, Firefox, Apple y Wind
 - Supabase Realtime aplica RLS a `postgres_changes`, pero no se pudo comprobar en vivo.
 - Falta comprobar en Supabase real: el trigger y las políticas sobre `storage.objects`, y que `purge_due_account()` pueda borrar en `auth.users` (si no puede, la purga falla sin borrar nada).
 - No se puede salir de un espacio sin borrarlo ni bloquear a alguien. La pausa es lo más parecido.
+- Las dedicatorias no envían aviso push ni se actualizan en vivo (Realtime): la otra persona las ve al abrir o recargar la playlist. Queda para una siguiente entrega.
+- La playlist con una canción de una notica que su autora archivó la sigue mostrando (archivar es un orden personal, no un retiro).
 - No hay protección contra alguien con acceso físico al teléfono desbloqueado (no hay PIN propio de la app).

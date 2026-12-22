@@ -249,3 +249,29 @@ export type Voucher = {
 };
 
 export type VoucherInput = { title: string; detail: string | null; paperColor: PaperColor; stamp: Stamp };
+
+/** De dónde sale una canción de «Nuestra playlist». */
+export type PlaylistSource = "dedication" | "note";
+
+/**
+ * Una canción de la playlist del espacio: una dedicatoria o la canción de una
+ * notica que quien mira ya puede ver. Solo YouTube y Spotify.
+ */
+export type PlaylistEntry = {
+  /** Id de la dedicatoria o de la notica; es único junto con `source`. */
+  id: string;
+  source: PlaylistSource;
+  /** La notica con la que llegó la canción (solo si `source` es «note»). */
+  noteId: string | null;
+  authorId: string;
+  musicUrl: string;
+  /** Hasta 140 caracteres, en una línea; el inicio del texto si viene de una notica. */
+  message: string | null;
+  /** Cuándo se dedicó, o cuándo llegó la notica. */
+  at: string;
+};
+
+/** Una página de la playlist: `more` dice que puede haber canciones más viejas. */
+export type PlaylistPage = { entries: PlaylistEntry[]; more: boolean };
+
+export type DedicationInput = { spaceId: string; musicUrl: string; message: string | null };

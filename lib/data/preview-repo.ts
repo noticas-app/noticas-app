@@ -2,12 +2,13 @@ import "server-only";
 import { cookies } from "next/headers";
 import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
 import { isClosed, sealUnopened } from "../opening";
+import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor } from "../playlist";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  PlaylistEntry, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
 /**
@@ -59,6 +60,7 @@ type Store = {
   prefs: Record<string, Preferences>;
   profiles: Record<string, { displayName: string; handwriting: boolean; signaturePath: string | null; shareReads: boolean }>;
   vouchers: (Voucher & InSpace)[];
+  dedications: (InSpace & { id: string; authorId: string; musicUrl: string; message: string | null; createdAt: string })[];
 };
 
 // Firma de ejemplo (un garabato cualquiera) para ver cómo se ve una firma.
@@ -88,7 +90,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const s: Store = {
     version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
     notes: [], reads: new Map(), favs: new Set(), reactions: new Map(),
-    attachments: [], nudges: [], memories: [], plans: [], vouchers: [],
+    attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [],
     prefs: {
       [I]: { ...defaults, thinkingOfYou: false },
       [L]: { ...defaults, thinkingOfYou: true },
@@ -134,6 +136,10 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
     { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: I, recipientId: L, title: "Un café, yo invito", detail: "En el sitio que tú escojas.", paperColor: "mantequilla", stamp: "cafe", used: false, usedAt: null, createdAt: ago(28) },
     { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: L, recipientId: I, title: "Una caminata sin afán", detail: null, paperColor: "salvia", stamp: "hoja", used: true, usedAt: ago(12), createdAt: ago(80) },
   );
+  s.dedications.push(
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: L, musicUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", message: "Para cuando te toque manejar con trancón.", createdAt: ago(36) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: I, musicUrl: "https://open.spotify.com/track/11dFghVXANMlKmJXsNCbNl", message: null, createdAt: ago(8) },
+  );
   s.plans.push(
     { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: L, description: "Ver una película en casa", done: false, createdAt: ago(70) },
     { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: I, description: "Conocer el restaurante de arepas que nos recomendaron", done: false, createdAt: ago(60) },
@@ -146,14 +152,40 @@ function store(): Store {
   g.__noticasPreview ??= seedStore("demo");
   return g.__noticasPreview;
 }
-export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean } = {}) {
+export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number } = {}) {
   const fresh = seedStore(kind);
   g.__noticasPreview = fresh;
+  if (opts.playlist) seedLongPlaylist(fresh, opts.playlist);
   // Solo pruebas: un enlace guardado antes de las reglas actuales (un puerto en un host de YouTube).
   if (opts.legacyLink) {
     const legacy = fresh.notes.find((x) => x.musicUrl?.startsWith("https://open.spotify.com/"));
     if (legacy) legacy.musicUrl = LEGACY_LINK;
   }
+}
+
+/**
+ * Solo pruebas: una playlist larga. `count` dedicatorias de la última hora (de
+ * las dos personas, cada una con su canción) y una notica vieja de Iván para
+ * Laura con su canción, que Laura ya abrió: queda al final, más allá de la
+ * primera página. Además, un enlace de YouTube que no se puede incrustar.
+ */
+function seedLongPlaylist(s: Store, count: number) {
+  const spaceId = s.spaces[0].id;
+  const total = Math.min(Math.max(Math.floor(count), 0), 450);
+  for (let i = 0; i < total; i++) {
+    s.dedications.push({
+      id: crypto.randomUUID(), spaceId, authorId: i % 2 ? I : L,
+      musicUrl: `https://www.youtube.com/watch?v=${`cancion${String(i).padStart(5, "0")}`.slice(-11)}`,
+      message: `Canción número ${i + 1}`, createdAt: new Date(Date.now() - (i + 1) * 60e3).toISOString(),
+    });
+  }
+  const old = note({
+    authorId: I, recipientId: L, content: "Una notica de hace meses con su canción.", musicUrl: "https://open.spotify.com/track/7GhIk7Il098yCjg4BQjzvb",
+    createdAt: ago(24 * 60),
+  });
+  s.notes.push(old);
+  s.reads.set(`${old.id}:${L}`, { at: ago(24 * 59), shared: true });
+  s.dedications.push({ id: crypto.randomUUID(), spaceId, authorId: I, musicUrl: "https://www.youtube.com/@canaldemusica", message: "Un canal no es una canción", createdAt: new Date(Date.now() - 30e3).toISOString() });
 }
 
 /** Un valor que la base acepta (`^https://`) pero `parseLink` ya no: puerto y usuario en un host de YouTube. */
@@ -746,6 +778,43 @@ export class PreviewRepo implements Repo {
     this.touch();
   }
 
+  // ------------------------------------------- Nuestra playlist: mismas reglas que space_playlist()
+
+  async listPlaylist(limit = PLAYLIST_PAGE): Promise<PlaylistPage> {
+    const { me, spaceId } = await this.ctx();
+    const s = store();
+    const dedications: PlaylistEntry[] = s.dedications.filter((d) => d.spaceId === spaceId)
+      .map((d) => ({ id: d.id, source: "dedication", noteId: null, authorId: d.authorId, musicUrl: d.musicUrl, message: d.message, at: d.createdAt }));
+    const opened = new Set(s.notes.filter((n) => s.reads.has(`${n.id}:${me}`)).map((n) => n.id));
+    // Solo se pasan las noticas de este espacio en las que quien mira es autor o destinatario.
+    const mine = s.notes.filter((n) => n.spaceId === spaceId && (n.authorId === me || n.recipientId === me));
+    // Pasa por lo mismo que Supabase: las filas que devolvería space_playlist() y luego playlistFromRows.
+    return playlistFromRows(playlistRowsFor([...dedications, ...notePlaylistEntries(mine, me, opened)], limit), limit);
+  }
+
+  async createDedication(input: DedicationInput) {
+    const { me, spaceId, partner } = await this.write(input.spaceId);
+    if (!partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
+    const s = store();
+    if (s.dedications.filter((d) => d.authorId === me && Date.now() - new Date(d.createdAt).getTime() < 3600e3).length >= 30)
+      throw new RepoError("rate", "Demasiadas canciones seguidas. Intenta en un rato.");
+    if (s.dedications.filter((d) => d.spaceId === spaceId).length >= 500)
+      throw new RepoError("quota", "Este espacio llegó al máximo de 500 canciones dedicadas.");
+    const id = crypto.randomUUID();
+    s.dedications.push({ id, spaceId, authorId: me, musicUrl: input.musicUrl, message: input.message, createdAt: new Date().toISOString() });
+    this.touch();
+    return { id };
+  }
+
+  async deleteDedication(id: string) {
+    const { me, spaceId } = await this.write();
+    const s = store();
+    const i = s.dedications.findIndex((d) => d.id === id && d.spaceId === spaceId && d.authorId === me);
+    if (i < 0) throw new RepoError("not found", "Esa canción no es tuya o ya no existe.");
+    s.dedications.splice(i, 1);
+    this.touch();
+  }
+
   async exportData() {
     const { me, spaceId } = await this.ctx();
     const s = store();
@@ -769,6 +838,7 @@ export class PreviewRepo implements Repo {
       memories: s.memories.filter((m) => m.spaceId === spaceId && m.createdBy === me),
       plans: s.plans.filter((p) => p.spaceId === spaceId && p.createdBy === me),
       vouchers: s.vouchers.filter((v) => v.spaceId === spaceId && (v.authorId === me || v.recipientId === me)),
+      dedications: s.dedications.filter((d) => d.spaceId === spaceId && d.authorId === me),
       notification_preferences: s.prefs[me],
     };
   }

@@ -56,7 +56,7 @@ export function SpaceControls({ spaceId, partnerName, paused, pausedByMe, deleti
         ) : asking === "pause" ? (
           confirm("pause-confirm", (
             <>
-              <p>Mientras esté en pausa nadie podrá enviar ni cambiar nada aquí: ni noticas, reacciones, vales, recuerdos, planes, fotos o invitaciones. Tampoco llegarán avisos.</p>
+              <p>Mientras esté en pausa nadie podrá enviar ni cambiar nada aquí: ni noticas, reacciones, vales, canciones dedicadas, recuerdos, planes, fotos o invitaciones. Tampoco llegarán avisos.</p>
               <p>Todo se sigue leyendo y nada se borra. Lo programado que aún no ha llegado vuelve a los borradores de quien lo escribió y no se envía solo.</p>
               <p>Solo tú puedes quitar tu pausa.</p>
             </>
@@ -89,7 +89,7 @@ export function SpaceControls({ spaceId, partnerName, paused, pausedByMe, deleti
         ) : awaiting ? (
           asking === "approve" ? (
             confirm("approve-confirm", (
-              <p>Si apruebas, en 7 días se borran para los dos las noticas, fotos, recuerdos, planes y vales de este espacio. Antes de esa fecha cualquiera puede cancelarlo.</p>
+              <p>Si apruebas, en 7 días se borran para los dos las noticas, fotos, recuerdos, planes, vales y canciones dedicadas de este espacio. Antes de esa fecha cualquiera puede cancelarlo.</p>
             ), "Sí, aprobar el borrado", () => act(approveSpaceDeletionAction, "Quedó programado para dentro de 7 días."))
           ) : (
             <>
@@ -104,11 +104,11 @@ export function SpaceControls({ spaceId, partnerName, paused, pausedByMe, deleti
           confirm("delete-confirm", partnerName ? (
             <>
               <p>Le pediremos a {partnerName} que lo apruebe. Tú no puedes borrarlo sin su respuesta.</p>
-              <p>Si lo aprueba, hay 7 días en los que cualquiera de los dos puede cancelar. Después se borran para los dos las noticas, fotos, recuerdos, planes y vales.</p>
+              <p>Si lo aprueba, hay 7 días en los que cualquiera de los dos puede cancelar. Después se borran para los dos las noticas, fotos, recuerdos, planes, vales y canciones dedicadas.</p>
               <p>Si quieres conservar lo tuyo, descarga tus datos antes.</p>
             </>
           ) : (
-            <p>En 7 días se borran las noticas, fotos, recuerdos, planes y vales de este espacio. Antes de esa fecha puedes cancelarlo.</p>
+            <p>En 7 días se borran las noticas, fotos, recuerdos, planes, vales y canciones dedicadas de este espacio. Antes de esa fecha puedes cancelarlo.</p>
           ), partnerName ? "Pedir el borrado" : "Sí, borrarlo en 7 días",
             () => act(requestSpaceDeletionAction, partnerName ? `Le pedimos a ${partnerName} que lo apruebe.` : "Quedó programado para dentro de 7 días."))
         ) : (

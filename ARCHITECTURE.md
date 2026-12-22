@@ -40,6 +40,7 @@ app/
   (app)/noticas                recibidas, enviadas, sobres, borradores, archivo
   (app)/guardadas              «Cositas que quiero guardar»
   (app)/recuerdos              recuerdos + cajita de planes
+  (app)/playlist               «Nuestra playlist»: canciones dedicadas y las de las noticas
   (app)/perfil                 nombre, lectura, avisos, instalar, exportar, pausar y borrar
   api/export                   descarga de datos personales (JSON)
   api/cron/deliver             avisos de sorpresas (CRON_SECRET)
@@ -75,8 +76,20 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | `push_subscriptions` con `p256dh`/`auth` separados | Validación por columna. |
 | `notification_preferences.thinking_of_you` en `false` | «Pensé en ti» es opt-in. |
 | Funciones `sealed_notes(espacio)` y `export_my_data(espacio)` | Ver sobres sin contenido; exportación respetando RLS. |
+| Tabla `dedications` (espacio, autor, enlace, mensaje de hasta 140) y función `space_playlist(espacio, límite)` | «Nuestra playlist». Las dedicatorias son de las dos personas desde que se guardan; las canciones de noticas no se copian: `space_playlist()` (`security invoker`) junta las dos fuentes en una sola consulta y aplica ahí quién ve qué. |
 
 Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatario, contenido obligatorio al enviar, título obligatorio en sobres. Índices para recibidas, enviadas, favoritos, adjuntos y avisos pendientes.
+
+## Nuestra playlist
+
+`/playlist` junta dos fuentes, de la más nueva a la más vieja. Muestra 100 y «Ver más» (un enlace `?mostrar=200`, renderizado en el servidor, sin JavaScript) sube de 100 en 100 hasta 500; si hay más, la página lo dice («Mostrando las 100 canciones más nuevas»):
+
+1. **Dedicatorias** (`dedications`): un enlace de YouTube o Spotify y un mensaje opcional. Las ven las dos personas al instante; solo quien la dedicó puede quitarla y nadie las edita.
+2. **Canciones de noticas** (`notes.music_url`): solo YouTube y Spotify, de noticas **entregadas** (ni borradores ni programadas) y que quien mira ya puede ver: las que escribió, o las recibidas que **ya abrió** (`note_reads`). Una recibida sin abrir no adelanta su canción ni su texto. Sale el inicio del texto (140 caracteres) y un enlace a la notica; no se quita desde la playlist.
+
+La lista se calcula en el servidor y en las dos implementaciones del repositorio con la misma regla: `space_playlist(espacio, límite)` en SQL para Supabase (límite de 1 a 1000) y `lib/playlist.ts` (`notePlaylistEntries`, `playlistRowsFor`) para la vista previa. Los dos repositorios piden el doble de lo que se muestra (`playlistFetchSize`, acotado a 1000) y pasan las filas por `playlistFromRows`, que descarta lo que no se puede incrustar (un canal de YouTube, por ejemplo, pasa el filtro de host de la base pero no es una canción), ordena y recorta a lo pedido; así esos enlaces no se comen el cupo y `more` dice si hay canciones más viejas. Los recortes cuentan puntos de código (como `char_length`/`left`) y el desempate es el mismo en SQL y JavaScript: instante al microsegundo y luego `id`. La interfaz no decide nada de privacidad. Escribir pasa por `dedicateSongAction`/`deleteDedicationAction` (zod en `dedicationSchema`: del texto pegado se queda con el primer enlace, solo YouTube o Spotify, se guarda la dirección canónica) y por la RLS. No hay aviso push ni Realtime para las dedicatorias (pendiente).
+
+**Cómo se llega:** la barra inferior ya está llena (dos pestañas, el botón de escribir y dos pestañas), así que la playlist es una tarjeta en Recuerdos (la pestaña sigue marcada, como con los vales) y un «rinconcito» en Inicio.
 
 ## Espacio activo
 

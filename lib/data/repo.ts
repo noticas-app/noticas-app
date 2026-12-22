@@ -1,6 +1,6 @@
 import type {
-  Account, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  Account, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
 /**
@@ -82,6 +82,18 @@ export interface Repo {
   giveVoucher(spaceId: string, input: VoucherInput): Promise<void>;
   useVoucher(id: string): Promise<void>;
   withdrawVoucher(id: string): Promise<void>;
+
+  /**
+   * «Nuestra playlist» del espacio activo: las canciones dedicadas y las de las
+   * noticas que quien mira ya puede ver, de la más nueva a la más vieja (hasta
+   * 100). Las reglas de privacidad se aplican aquí, no en la pantalla.
+   */
+  /** Las `limit` canciones más nuevas (100 de entrada, hasta 500) y si hay más. */
+  listPlaylist(limit?: number): Promise<PlaylistPage>;
+  /** Una canción de YouTube o Spotify (ya validada) con un mensaje corto. Se ve al instante. */
+  createDedication(input: DedicationInput): Promise<{ id: string }>;
+  /** Solo quien la dedicó. Las canciones que vienen de una notica no se quitan: se borra la notica. */
+  deleteDedication(id: string): Promise<void>;
   exportData(): Promise<unknown>;
 
   /** Marca de cambios para la sincronización de la vista previa. */

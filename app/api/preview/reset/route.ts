@@ -9,6 +9,6 @@ export async function POST(req: Request) {
   const { resetPreview } = await import("@/lib/data/preview-repo");
   const params = new URL(req.url).searchParams;
   const seed = params.get("seed") === "empty" ? "empty" : "demo";
-  resetPreview(seed, { legacyLink: params.get("legacyLink") === "1" });
+  resetPreview(seed, { legacyLink: params.get("legacyLink") === "1", playlist: Number(params.get("playlist")) || 0 });
   return NextResponse.json({ ok: true, seed });
 }

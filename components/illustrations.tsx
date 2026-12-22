@@ -148,6 +148,22 @@ export function IlluTicket(p: P) {
   );
 }
 
+/** Disco de vinilo saliendo de su funda: playlist vacía. */
+export function IlluRecord(p: P) {
+  return (
+    <Svg {...p}>
+      <g transform="rotate(-4 50 52)">
+        <rect x="18" y="22" width="64" height="64" rx="2" fill="#d7e3ef" {...line} />
+        <path d="M28 40c8-2 16-2 24 0M28 50c6 1 14 0 20 0" {...stroke} opacity=".55" />
+      </g>
+      <circle cx="76" cy="54" r="26" fill="#37332f" {...line} />
+      <circle cx="76" cy="54" r="17" fill="none" stroke="#fffdf7" strokeWidth="1" opacity=".25" />
+      <circle cx="76" cy="54" r="9" fill="#e8bfc5" {...line} />
+      <circle cx="76" cy="54" r="1.8" fill="#fffdf7" />
+    </Svg>
+  );
+}
+
 /* ------------------------------------------------------------------
    Ambientaciones: una marca pequeña junto al saludo.
    ------------------------------------------------------------------ */

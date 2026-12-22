@@ -11,7 +11,7 @@ import { isPushEndpoint } from "@/lib/push-endpoint";
 import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { cleanSignaturePath, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
+import { cleanSignaturePath, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
 import type { Invitation, UploadFile } from "@/lib/types";
 
@@ -130,6 +130,24 @@ export async function togglePlanAction(id: string, done: boolean) {
 
 export async function deletePlanAction(id: string) {
   return run(async () => { await (await getRepo()).deletePlan(uuid.parse(id)); return {}; });
+}
+
+// ------------------------------------------------------ Nuestra playlist
+
+/**
+ * Dedicar una canción de YouTube o Spotify, con un mensaje corto. Se ve al
+ * instante en la playlist de las dos personas. Sin aviso push (por ahora).
+ */
+export async function dedicateSongAction(input: unknown): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const parsed = dedicationSchema.parse(input);
+    if (!rateLimit(await clientKey("dedicar"), 30, 60 * 60 * 1000)) throw new RepoError("rate", "Demasiadas canciones seguidas. Intenta en un rato.");
+    return (await getRepo()).createDedication(parsed);
+  }, "No pudimos guardar la canción. Inténtalo nuevamente.");
+}
+
+export async function deleteDedicationAction(id: string) {
+  return run(async () => { await (await getRepo()).deleteDedication(uuid.parse(id)); return {}; });
 }
 
 // ------------------------------------------------------------- Perfil

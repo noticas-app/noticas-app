@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AmbientMark, IlluBox, IlluEnvelope, IlluPencilNote, IlluTicket } from "@/components/illustrations";
+import { AmbientMark, IlluBox, IlluEnvelope, IlluPencilNote, IlluRecord, IlluTicket } from "@/components/illustrations";
 import { InvitePanel } from "@/components/InvitePanel";
 import { LinkPending } from "@/components/LinkPending";
 import { Wordmark } from "@/components/Logo";
@@ -138,10 +138,11 @@ export default async function HomePage() {
       {!empty && (
         <nav aria-label="Rinconcitos" className="mt-14">
           <h2 className="mb-4 text-[1.2rem] font-[450]">Rinconcitos</h2>
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Corner href="/guardadas" label="Cositas que quiero guardar" art={<IlluBox size={52} />} />
             {hasOpenWhen && <Corner href="/noticas?ver=sobres" label="Sobres «Abre cuando…»" art={<IlluEnvelope size={52} />} />}
             <Corner href="/recuerdos#planes" label="Cajita de planes" art={<IlluPencilNote size={52} />} />
+            <Corner href="/playlist" label="Nuestra playlist" art={<IlluRecord size={52} />} />
             {prefs.vales && <Corner href="/vales" label="Vales de cariño" art={<IlluTicket size={52} />} />}
           </ul>
         </nav>
@@ -156,6 +157,7 @@ function Corner({ href, label, art }: { href: string; label: string; art: React.
       <Link href={href} className="paper paper-crema lift press flex h-full min-h-24 flex-col justify-between gap-2 p-3.5 text-[0.95rem] leading-snug">
         <span className="-ml-1 -mt-1">{art}</span>
         <span>{label}</span>
+        <LinkPending />
       </Link>
     </li>
   );

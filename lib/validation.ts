@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
-import { isMusicUrl, linkProblem } from "./link";
+import { extractLink, isMusicUrl, linkProblem } from "./link";
+import { DEDICATION_MESSAGE_MAX, playlistSong } from "./playlist";
 
 // Quita caracteres de control (salvo saltos de línea y tabulaciones),
 // normaliza Unicode y recorta. React ya escapa el HTML al renderizar;
@@ -152,4 +153,35 @@ export const voucherSchema = z.object({
   detail: optionalText(240),
   paperColor: z.enum(PAPER_COLORS),
   stamp: z.enum(STAMPS),
+});
+
+/**
+ * Dedicar una canción: un enlace de YouTube o Spotify y, si se quiere, un
+ * mensaje corto. Del texto pegado se saca el primer enlace (lo que mandan los
+ * botones de compartir, igual que en el editor de noticas) y se guarda su forma
+ * canónica: ni parámetros de seguimiento ni lo que escribió la persona.
+ */
+export const dedicationSchema = z.object({
+  spaceId: z.uuid(),
+  musicUrl: z
+    .string()
+    .transform((v) => extractLink(v).trim().replace(/^https:\/\//i, "https://"))
+    .pipe(
+      z
+        .string()
+        .superRefine((v, ctx) => {
+          const problem = v ? linkProblem(v) : "Pega el enlace de una canción de YouTube o Spotify.";
+          if (problem) ctx.addIssue({ code: "custom", message: problem });
+          else if (!playlistSong(v)) ctx.addIssue({ code: "custom", message: "Solo se pueden dedicar canciones de YouTube o Spotify." });
+        })
+        .transform((v) => playlistSong(v)?.openUrl ?? v),
+    ),
+  message: z
+    .string()
+    .transform((v) => cleanText(v).replace(/\s*\n\s*/g, " "))
+    .pipe(z.string().refine((v) => Array.from(v).length <= DEDICATION_MESSAGE_MAX, `El mensaje puede tener hasta ${DEDICATION_MESSAGE_MAX} caracteres.`))
+    .transform((v) => (v.length ? v : null))
+    .nullable()
+    .optional()
+    .transform((v) => v ?? null),
 });

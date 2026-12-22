@@ -3,13 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
+import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
-  Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
+  PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
 } from "../types";
 
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
@@ -655,6 +656,35 @@ export class SupabaseRepo implements Repo {
     const { data, error } = await this.sb.from("vouchers").delete().eq("id", id).eq("space_id", v.spaceId).select("id").maybeSingle();
     if (error) fail(error);
     if (!data) throw new RepoError("not found", "Ese vale ya se usó o no es tuyo.");
+  }
+
+  // ------------------------------------------------------- Nuestra playlist
+
+  async listPlaylist(limit = PLAYLIST_PAGE): Promise<PlaylistPage> {
+    const v = await this.requireViewer();
+    // Una sola consulta: la base junta dedicatorias y canciones de noticas y aplica
+    // lo que no se puede ver todavía (space_playlist, con la RLS de quien llama).
+    const { data, error } = await this.sb.rpc("space_playlist", { p_space: v.spaceId, p_limit: playlistFetchSize(limit) });
+    if (error) fail(error, "No pudimos cargar la playlist. Inténtalo nuevamente.");
+    return playlistFromRows(data as PlaylistRow[] | null, limit);
+  }
+
+  async createDedication(input: DedicationInput) {
+    const v = await this.requireSpace(input.spaceId);
+    if (!v.partner) throw new RepoError("no partner", "Todavía no hay nadie más en tu rinconcito.");
+    const { data, error } = await this.sb.from("dedications")
+      .insert({ space_id: v.spaceId, author_id: v.me.id, music_url: input.musicUrl, message: input.message })
+      .select("id").single();
+    if (error) fail(error, "No pudimos guardar la canción. Inténtalo nuevamente.");
+    return { id: data.id as string };
+  }
+
+  async deleteDedication(id: string) {
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("dedications").delete()
+      .eq("id", id).eq("space_id", v.spaceId).eq("author_id", v.me.id).select("id");
+    if (error) fail(error);
+    if (!data?.length) throw new RepoError("not found", "Esa canción no es tuya o ya no existe.");
   }
 
   async exportData() {

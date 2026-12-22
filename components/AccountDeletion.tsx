@@ -60,7 +60,7 @@ export function AccountDeletion({ deletesOn }: { deletesOn: string | null }) {
       <ul className="list-disc pl-5 text-[0.95rem]">
         <li>tu cuenta y tu perfil;</li>
         <li>todas las noticas que escribiste y también las que te escribieron a ti, con sus fotos y dibujos: la otra persona dejará de verlas;</li>
-        <li>los vales, reacciones y favoritos;</li>
+        <li>los vales, reacciones y favoritos, y las canciones que dedicaste;</li>
         <li>los espacios en los que no haya nadie más.</li>
       </ul>
       <p className="text-[0.95rem]">Se quedan para la otra persona los recuerdos (con sus fotos) y los planes de los espacios compartidos. Descarga tus datos antes si quieres conservarlos.</p>
