@@ -38,6 +38,8 @@ test("22. pestañas de noticas sin recortes a 375 px", async ({ browser }) => {
   await page.goto("/noticas");
   await noHorizontalOverflow(page);
   const tabs = page.getByRole("navigation", { name: "Secciones de noticas" }).getByRole("link");
+  // Mientras carga se ve el esqueleto sin pestañas: se espera a que estén antes de contarlas.
+  await expect(tabs.first()).toBeVisible();
   const n = await tabs.count();
   expect(n).toBeGreaterThanOrEqual(4);
   // Cada pestaña puede llegar a verse completa (desplazando la fila).
