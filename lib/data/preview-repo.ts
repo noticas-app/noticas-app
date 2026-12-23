@@ -2,7 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { CARD_EXTRAS_MAX, mergeExtras } from "../card";
 import { pendingFor } from "../commitments";
-import { UNREAD_SCAN_LIMIT } from "../pending";
+import { countsAsPending, UNREAD_SCAN_LIMIT } from "../pending";
 import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
 import { isClosed, sealUnopened } from "../opening";
 import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor } from "../playlist";
@@ -553,7 +553,7 @@ export class PreviewRepo implements Repo {
     const unread = store().notes
       .filter((n) => n.spaceId === spaceId && n.recipientId === me && this.canSee(n, me))
       .sort((a, b) => b.deliveredAt!.localeCompare(a.deliveredAt!)).slice(0, UNREAD_SCAN_LIMIT)
-      .filter((n) => !store().reads.has(`${n.id}:${me}`));
+      .filter((n) => countsAsPending(n.kind, n.scheduledAt) && !store().reads.has(`${n.id}:${me}`));
     return { count: unread.length, latestId: unread[0]?.id ?? null };
   }
 

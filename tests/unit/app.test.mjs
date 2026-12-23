@@ -2248,11 +2248,13 @@ test('repo: sin abrir son las entregadas, propias y sin lectura; las programadas
     to('leida', '2020-02-01T00:00:00Z', { note_reads: [{ user_id: ME }] }),
     to('vieja', '2020-01-01T00:00:00Z', { note_reads: [] }),
     to('programada', '2999-01-01T00:00:00Z', { note_reads: [] }),
+    to('sobre-sin-fecha', '2020-01-01T00:00:00Z', { note_kind: 'abre_cuando', scheduled_at: null, note_reads: [] }),
+    to('sobre-cumplido', '2019-01-01T00:00:00Z', { note_kind: 'abre_cuando', scheduled_at: '2019-01-01T00:00:00Z', note_reads: [] }),
     to('borrador', null, { status: 'draft' }),
     to('otro-espacio', '2020-01-01T00:00:00Z', { space_id: A }),
     to('enviada-por-mi', '2020-01-01T00:00:00Z', { recipient_id: 'bea' }),
   ];
-  assert.deepEqual(await (await SupabaseRepo.create()).unreadNotes(), { count: 2, latestId: 'nueva' });
+  assert.deepEqual(await (await SupabaseRepo.create()).unreadNotes(), { count: 3, latestId: 'nueva' });
 });
 
 test('repo: «Pensé en ti» cuenta solo lo recibido de la pareja, sin bajar filas', async () => {
@@ -2303,14 +2305,14 @@ test('vista previa: mismas cuentas que Supabase (sin abrir, «Pensé en ti» y s
   resetPreview('demo', { nudges: { today: 2, before: 3 } });
   globalThis.fake = { jar: { noticas_preview_user: 'laura' }, cookie: undefined };
   const laura = await PreviewRepo.create();
-  // Tres sin abrir; la programada de Iván (llega en 9 horas) no cuenta.
-  assert.equal((await laura.unreadNotes()).count, 3);
+  // Dos pendientes: ni la programada de Iván (llega en 9 horas) ni el sobre sin fecha.
+  assert.equal((await laura.unreadNotes()).count, 2);
   assert.equal((await laura.listSealed()).length, 1);
   assert.equal(await laura.countNudges(), 5);
   assert.equal(await laura.countNudges(startOfDayInBogota()), 2);
   const { latestId } = await laura.unreadNotes();
   await laura.markRead(latestId);
-  assert.equal((await laura.unreadNotes()).count, 2);
+  assert.equal((await laura.unreadNotes()).count, 1);
 
   globalThis.fake = { jar: { noticas_preview_user: 'ivan' }, cookie: undefined };
   assert.equal(await (await PreviewRepo.create()).countNudges(), 0, 'los que uno manda no cuentan');

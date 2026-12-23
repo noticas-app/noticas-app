@@ -5,7 +5,7 @@ import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
 import { announcementFromRow, type AnnouncementRow } from "../announcement";
 import { pendingFor } from "../commitments";
-import { UNREAD_SCAN_LIMIT } from "../pending";
+import { countsAsPending, UNREAD_SCAN_LIMIT } from "../pending";
 import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
@@ -339,11 +339,11 @@ export class SupabaseRepo implements Repo {
     try {
       const v = await this.requireViewer();
       // Una sola vuelta, solo ids. La lectura viaja incrustada (la RLS deja ver las propias).
-      const { data, error } = await this.sb.from("notes").select("id, note_reads(user_id)")
+      const { data, error } = await this.sb.from("notes").select("id, note_kind, scheduled_at, note_reads(user_id)")
         .eq("space_id", v.spaceId).eq("recipient_id", v.me.id).eq("status", "sent").lte("delivered_at", new Date().toISOString())
         .order("delivered_at", { ascending: false }).limit(UNREAD_SCAN_LIMIT);
       if (error || !data) return quiet("unread notes", error);
-      const unread = data.filter((n) => !((n.note_reads ?? []) as { user_id: string }[]).some((r) => r.user_id === v.me.id));
+      const unread = data.filter((n) => countsAsPending(n.note_kind as string, n.scheduled_at as string | null) && !((n.note_reads ?? []) as { user_id: string }[]).some((r) => r.user_id === v.me.id));
       return { count: unread.length, latestId: (unread[0]?.id as string) ?? null };
     } catch (e) {
       return quiet("unread notes", e);

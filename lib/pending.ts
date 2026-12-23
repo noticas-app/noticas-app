@@ -6,6 +6,14 @@ import type { PendingCommitments, UnreadNotes, Viewer } from "./types";
 /** Cuántas noticas recibidas (las más nuevas) se revisan en busca de las sin abrir. */
 export const UNREAD_SCAN_LIMIT = 500;
 
+/**
+ * Un sobre «Abre cuando…» sin fecha espera un momento que la app no puede saber:
+ * no es un pendiente. Con fecha, cuenta desde que llega (antes no está entregado).
+ */
+export function countsAsPending(kind: string, scheduledAt: string | null | undefined) {
+  return kind !== "abre_cuando" || Boolean(scheduledAt);
+}
+
 /** Firmar o atender un cambio solo se puede con pareja y sin pausa. */
 export function commitmentsActionable(viewer: Pick<Viewer, "partner" | "space">) {
   return Boolean(viewer.partner) && !viewer.space.paused;

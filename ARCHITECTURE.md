@@ -114,7 +114,7 @@ No se guarda nada nuevo: lo pendiente se deriva en cada lectura (`lib/pending.ts
 
 | Fila en Inicio | De dónde sale | Se limpia al |
 | --- | --- | --- |
-| Noticas sin abrir | Recibidas en el espacio activo, ya entregadas (una programada no cuenta) y sin lectura propia en `note_reads`. Se revisan las 500 más nuevas. | Abrirla |
+| Noticas sin abrir | Recibidas en el espacio activo, ya entregadas (una programada no cuenta) y sin lectura propia en `note_reads`. Un sobre «Abre cuando…» solo cuenta si tenía fecha y ya llegó. Se revisan las 500 más nuevas. | Abrirla |
 | Compromisos por firmar | Pendientes que propuso la otra persona y sin pedido de cambio abierto | Firmar o pedir un cambio |
 | Cambios pedidos | Pendientes propios con `change_request` | Editar o retirar |
 

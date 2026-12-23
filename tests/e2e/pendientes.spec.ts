@@ -85,7 +85,7 @@ test("pedir un cambio pasa lo pendiente a la otra persona; lo programado no cuen
   await expect(badges(page)).toHaveCount(0);
 
   const laura = await newSession(browser, "laura");
-  await expect(laura.page.getByTestId("pending-card").getByRole("link")).toHaveText(["3 noticas sin abrir", "Te pidieron un cambio en 1 compromiso"]);
+  await expect(laura.page.getByTestId("pending-card").getByRole("link")).toHaveText(["2 noticas sin abrir", "Te pidieron un cambio en 1 compromiso"]);
   await expect(corners(laura.page).getByTestId("pending-badge")).toContainText("1 compromiso pendiente");
   await openCorners(laura.page);
   await expect(laura.page.getByTestId("corners-sheet").getByRole("link", { name: /^Compromisos\s+1 compromiso pendiente$/ })).toBeVisible();
