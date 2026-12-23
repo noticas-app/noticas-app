@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getRepo } from "@/lib/data";
-import { formatDateOnly } from "@/lib/time";
+import { formatDateOnly, formatTimes } from "@/lib/time";
 import { musicLabel } from "@/components/NoteSheet";
 import { tilt } from "@/components/paper";
 import { IlluCamera, MemoryArt } from "@/components/illustrations";
@@ -14,9 +14,10 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
   const { desde } = await searchParams;
   const repo = await getRepo();
   const viewer = (await repo.getViewer())!;
-  const [memories, fromNote] = await Promise.all([
+  const [memories, fromNote, nudges] = await Promise.all([
     repo.listMemories(),
     desde && /^[0-9a-f-]{36}$/i.test(desde) ? repo.getNote(desde) : Promise.resolve(null),
+    viewer.partner ? repo.countNudges() : null,
   ]);
 
   return (
@@ -27,6 +28,12 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
       </header>
 
       <MemoryForm spaceId={viewer.spaceId} paused={viewer.space.paused} fromNote={fromNote ? { id: fromNote.id, excerpt: fromNote.content.slice(0, 90) } : null} />
+
+      {viewer.partner && nudges ? (
+        <p className="font-serif text-[1.15rem]" data-testid="nudges-total">
+          {viewer.partner.displayName} ha pensado en ti {formatTimes(nudges)} <span aria-hidden="true">🤍</span>
+        </p>
+      ) : null}
 
       {memories.length === 0 ? (
         <div className="flex flex-col items-start gap-3 py-4">

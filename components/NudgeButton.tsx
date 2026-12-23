@@ -6,7 +6,10 @@ import { useState, useTransition } from "react";
 import { nudgeAction } from "@/app/actions";
 import { useToast } from "./Toast";
 
-/** «Pensé en ti»: un gesto discreto, sin historial ni contadores. */
+/**
+ * «Pensé en ti»: un gesto discreto. Quien lo recibe ve cuántas veces fue (las de
+ * hoy en Inicio, el total en Recuerdos); no hay lista ni historial en pantalla.
+ */
 export function NudgeButton({ spaceId, partnerName }: { spaceId: string; partnerName: string }) {
   const [pending, start] = useTransition();
   const [sent, setSent] = useState(false);

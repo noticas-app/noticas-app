@@ -10,7 +10,9 @@ export async function POST(req: Request) {
   const params = new URL(req.url).searchParams;
   const seed = params.get("seed") === "empty" ? "empty" : "demo";
   const notice = params.get("announcement");
+  const [today, before] = [params.get("nudgesToday"), params.get("nudgesBefore")];
   resetPreview(seed, {
+    nudges: today === null && before === null ? undefined : { today: Number(today) || 0, before: Number(before) || 0 },
     legacyLink: params.get("legacyLink") === "1",
     playlist: Number(params.get("playlist")) || 0,
     announcement: notice === "laura" || notice === "ivan" ? notice : undefined,

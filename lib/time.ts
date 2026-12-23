@@ -113,6 +113,16 @@ export function todayInBogota() {
   return addDays(bogotaParts(), 0);
 }
 
+/** El instante (ISO) en que empezó en Bogotá el día de `now`. */
+export function startOfDayInBogota(now: Date = new Date()) {
+  return bogotaLocalToIso(addDays(bogotaParts(now), 0), "00:00");
+}
+
+/** «1 vez», «3 veces». */
+export function formatTimes(n: number) {
+  return n === 1 ? "1 vez" : `${n} veces`;
+}
+
 export function isoToBogotaInputs(iso: string) {
   const p = bogotaParts(new Date(iso));
   return { date: addDays(p, 0), time: `${String(p.h).padStart(2, "0")}:${String(p.min).padStart(2, "0")}` };

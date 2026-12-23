@@ -5,7 +5,7 @@ Noticas guarda cosas íntimas. El objetivo es que **solo las dos personas de cad
 ## Lo que la app NO hace
 
 - **No hay cifrado de extremo a extremo.** Las notas se guardan cifradas en reposo por Supabase y viajan por HTTPS, pero el proveedor (y quien administre el proyecto con la clave `service_role`) técnicamente podría leerlas. No se afirma lo contrario en ningún texto de la app.
-- No registra ubicación, actividad en línea, «última vez», contadores de reacciones ni métricas de comportamiento. Lo único parecido es un visto discreto: quien escribe una notica puede ver si la otra persona la abrió y cuándo, siempre que **las dos** lo permitan (Perfil → «Que vean cuando leo sus noticas», activado por defecto). No hay «en línea», ni «escribiendo», ni conteo de veces.
+- No registra ubicación, actividad en línea, «última vez», contadores de reacciones ni métricas de comportamiento. Sí cuenta los «Pensé en ti»: quien los recibe ve cuántas veces la otra persona los mandó (hoy y en total). La cuenta sale de lo que ya se guardaba con cada toque, y la interfaz no muestra la lista ni las horas de cada uno. Aparte de eso, lo único parecido es un visto discreto: quien escribe una notica puede ver si la otra persona la abrió y cuándo, siempre que **las dos** lo permitan (Perfil → «Que vean cuando leo sus noticas», activado por defecto). No hay «en línea», ni «escribiendo», ni conteo de veces.
 - No usa analítica ni reporte de errores de terceros. Los logs del servidor nunca incluyen el contenido de las notas, solo códigos de error.
 - No importa historial de WhatsApp. Los datos de prueba son frases neutras inventadas.
 

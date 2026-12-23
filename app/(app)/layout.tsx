@@ -9,6 +9,8 @@ import { SpaceSwitcher } from "@/components/SpaceSwitcher";
 import { ToastProvider } from "@/components/Toast";
 import { getRepo } from "@/lib/data";
 import { supabaseConfig } from "@/lib/env";
+import { badgeReading, commitmentCount } from "@/lib/pending";
+import { getPending } from "@/lib/pending-server";
 import { getSensory } from "@/lib/sensory-server";
 import { readPendingInvite } from "@/lib/space-cookies";
 import { formatLongDate } from "@/lib/time";
@@ -21,13 +23,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     redirect((await readPendingInvite()) ? "/unirme" : "/empezar");
   }
   // El aviso ya llegó con la sesión de getViewer(): no cuesta otra consulta.
-  const [sealed, announcement, prefs] = await Promise.all([repo.listSealed(), repo.getAnnouncement(), getSensory()]);
+  const [sealed, announcement, prefs, pending] = await Promise.all([repo.listSealed(), repo.getAnnouncement(), getSensory(), getPending()]);
   const { space } = viewer;
   const day = (iso: string | null) => (iso ? formatLongDate(iso) : null);
 
   return (
     <ToastProvider>
-      <AppShell preview={repo.mode === "preview"} vales={prefs.vales} switcher={<SpaceSwitcher spaces={viewer.spaces} spaceId={viewer.spaceId} />}>
+      <AppShell preview={repo.mode === "preview"} vales={prefs.vales} badge={badgeReading(commitmentCount(pending.commitments), pending.at)} switcher={<SpaceSwitcher spaces={viewer.spaces} spaceId={viewer.spaceId} />}>
         <OfflineBanner />
         <SpaceBanner
           spaceId={space.id}

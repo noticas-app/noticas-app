@@ -176,7 +176,7 @@ test("con dos espacios, cada pantalla muestra solo el activo", async ({ browser 
   await expect(card).toBeVisible();
   const fromSam = (await card.getAttribute("href"))!;
   await expect(laura.getByText("Hola desde el otro rinconcito.")).toHaveCount(0);
-  await expect(laura.getByText(/Vi este café|pensó en ti hace un ratico/)).toHaveCount(0);
+  await expect(laura.getByText(/Vi este café|Iván pensó en ti|pensó en ti hace un ratico/)).toHaveCount(0);
   await laura.getByTestId("space-current").click();
   await expect(laura.getByTestId("space-option")).toHaveCount(2);
   await expectNoSeriousViolations(laura);

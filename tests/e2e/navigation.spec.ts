@@ -15,6 +15,8 @@ const CORNERS = [
   { label: "Guardadas", href: "/guardadas", heading: "Cositas que quiero guardar" },
 ] as const;
 
+// Con algo pendiente, «Compromisos» lleva además su número: se compara el comienzo.
+const named = (label: string) => new RegExp(`^${label}`);
 const trigger = (page: Page) => page.getByTestId("corners-open");
 const sheet = (page: Page) => page.getByTestId("corners-sheet");
 const choice = (page: Page, label: string) => sheet(page).getByRole("link", { name: label });
@@ -66,7 +68,7 @@ test.describe("móvil: hoja de Rincones", () => {
     const dialog = page.getByRole("dialog", { name: "Rincones" });
     await expect(dialog).toHaveAttribute("aria-modal", "true");
     await expect(page.getByTestId("corners-close")).toBeFocused();
-    await expect(dialog.getByRole("link")).toHaveText(CORNERS.map((c) => c.label));
+    await expect(dialog.getByRole("link")).toHaveText(CORNERS.map((c) => named(c.label)));
     for (const c of CORNERS) {
       await expect(choice(page, c.label)).toHaveAttribute("href", c.href);
       expect((await choice(page, c.label).boundingBox())!.height, c.label).toBeGreaterThanOrEqual(44);
@@ -198,7 +200,7 @@ test.describe("móvil: hoja de Rincones", () => {
     await turnVouchersOff(page);
     // Sin recargar: la preferencia llega al menú con la misma respuesta.
     await openSheet(page);
-    await expect(sheet(page).getByRole("link")).toHaveText(CORNERS.map((c) => c.label).filter((l) => l !== "Vales de cariño"));
+    await expect(sheet(page).getByRole("link")).toHaveText(CORNERS.map((c) => c.label).filter((l) => l !== "Vales de cariño").map(named));
   });
 
   test("Rincones queda marcado en sus páginas, y en la hoja solo la actual", async ({ page }) => {
@@ -209,7 +211,7 @@ test.describe("móvil: hoja de Rincones", () => {
       await expect(trigger(page)).toHaveAttribute("aria-current", "true");
       await expect(bar.locator("[aria-current]")).toHaveCount(1);
       await openSheet(page);
-      await expect(sheet(page).locator("[aria-current]")).toHaveText([label]);
+      await expect(sheet(page).locator("[aria-current]")).toHaveText([named(label)]);
     }
     for (const [path, label] of [["/inicio", "Inicio"], ["/noticas", "Noticas"], ["/perfil", "Perfil"]] as const) {
       await page.goto(path);
@@ -234,12 +236,12 @@ test.describe("escritorio: columna lateral", () => {
   test("lista cada rincón, se llega con un clic y solo uno queda marcado", async ({ page }) => {
     await signIn(page, "ivan");
     await expect(trigger(page)).toBeHidden();
-    await expect(side(page).getByRole("link")).toHaveText(["Inicio", "Noticas", ...CORNERS.map((c) => c.label), "Perfil"]);
+    await expect(side(page).getByRole("link")).toHaveText(["Inicio", "Noticas", ...CORNERS.map((c) => named(c.label)), "Perfil"]);
     for (const c of CORNERS) {
       await side(page).getByRole("link", { name: c.label }).click();
       await expect(page).toHaveURL(new RegExp(`${c.href}$`));
       await expect(page.getByRole("heading", { name: c.heading, exact: true })).toBeVisible();
-      await expect(side(page).locator("[aria-current='page']")).toHaveText([c.label]);
+      await expect(side(page).locator("[aria-current='page']")).toHaveText([named(c.label)]);
     }
     await expect(sheet(page)).toHaveCount(0);
     await noHorizontalOverflow(page);

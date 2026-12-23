@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
 import { announcementFromRow, type AnnouncementRow } from "../announcement";
 import { pendingFor } from "../commitments";
+import { UNREAD_SCAN_LIMIT } from "../pending";
 import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
@@ -13,7 +14,7 @@ import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   Announcement, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
-  CardExtra, Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch,
+  CardExtra, Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
@@ -42,6 +43,12 @@ function fail(error: { message: string; code?: string } | null, userMessage = "N
   console.error("[noticas] supabase error", error?.code ?? "unknown");
   const friendly = error?.code === "P0001" ? error.message : userMessage;
   throw new RepoError(error?.message ?? "error", friendly);
+}
+
+/** Lo accesorio (avisos y contadores) falla en silencio: se registra el código y no se muestra nada. */
+function quiet(what: string, error: unknown): null {
+  console.error(`[noticas] ${what} error`, (error as { code?: string } | null)?.code ?? "unknown");
+  return null;
 }
 
 export class SupabaseRepo implements Repo {
@@ -328,6 +335,21 @@ export class SupabaseRepo implements Repo {
     }));
   }
 
+  async unreadNotes(): Promise<UnreadNotes | null> {
+    try {
+      const v = await this.requireViewer();
+      // Una sola vuelta, solo ids. La lectura viaja incrustada (la RLS deja ver las propias).
+      const { data, error } = await this.sb.from("notes").select("id, note_reads(user_id)")
+        .eq("space_id", v.spaceId).eq("recipient_id", v.me.id).eq("status", "sent").lte("delivered_at", new Date().toISOString())
+        .order("delivered_at", { ascending: false }).limit(UNREAD_SCAN_LIMIT);
+      if (error || !data) return quiet("unread notes", error);
+      const unread = data.filter((n) => !((n.note_reads ?? []) as { user_id: string }[]).some((r) => r.user_id === v.me.id));
+      return { count: unread.length, latestId: (unread[0]?.id as string) ?? null };
+    } catch (e) {
+      return quiet("unread notes", e);
+    }
+  }
+
   async listFavorites() {
     const v = await this.requireViewer();
     const { data: favs, error } = await this.sb.from("favorites").select("note_id, created_at").order("created_at", { ascending: false });
@@ -514,6 +536,22 @@ export class SupabaseRepo implements Repo {
     const { data } = await this.sb.from("nudges").select("from_user, created_at").eq("space_id", v.spaceId).eq("to_user", v.me.id)
       .gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
     return data ? { fromId: data.from_user, at: data.created_at } : null;
+  }
+
+  async countNudges(since?: string): Promise<number | null> {
+    try {
+      const v = await this.requireViewer();
+      if (!v.partner) return null;
+      // Solo la cuenta: no baja ninguna fila.
+      let query = this.sb.from("nudges").select("id", { count: "exact", head: true })
+        .eq("space_id", v.spaceId).eq("to_user", v.me.id).eq("from_user", v.partner.id);
+      if (since) query = query.gte("created_at", since);
+      const { count, error } = await query;
+      if (error || count === null) return quiet("nudge count", error);
+      return count;
+    } catch (e) {
+      return quiet("nudge count", e);
+    }
   }
 
   async sendNudge(spaceId: string) {
@@ -728,13 +766,17 @@ export class SupabaseRepo implements Repo {
     }));
   }
 
-  async pendingCommitments(): Promise<PendingCommitments> {
-    const v = await this.requireViewer();
-    const { data, error } = await this.sb.from("commitments").select("proposed_by, change_request")
-      .eq("space_id", v.spaceId).is("signed_at", null);
-    // Es un aviso: su fallo no puede tumbar Inicio.
-    if (error) console.error("[noticas] commitments notice error", error.code ?? "unknown");
-    return pendingFor((data ?? []).map((c) => ({ proposedBy: c.proposed_by, changeRequest: c.change_request, signedAt: null })), v.me.id);
+  async pendingCommitments(): Promise<PendingCommitments | null> {
+    try {
+      const v = await this.requireViewer();
+      const { data, error } = await this.sb.from("commitments").select("proposed_by, change_request")
+        .eq("space_id", v.spaceId).is("signed_at", null);
+      // Es un aviso: su fallo no puede tumbar la página.
+      if (error) return quiet("commitments notice", error);
+      return pendingFor((data ?? []).map((c) => ({ proposedBy: c.proposed_by, changeRequest: c.change_request, signedAt: null })), v.me.id);
+    } catch (e) {
+      return quiet("commitments notice", e);
+    }
   }
 
   /** La base deja actuar sobre cualquier espacio propio; aquí se exige el activo. */

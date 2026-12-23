@@ -82,7 +82,8 @@ const { isPushEndpoint } = await import('../../lib/push-endpoint.ts');
 const { authorizedCron } = await import('../../lib/cron-auth.ts');
 const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
-const { formatRemaining } = await import('../../lib/time.ts');
+const { formatRemaining, formatTimes, startOfDayInBogota } = await import('../../lib/time.ts');
+const { badgeLabel, badgeReading, commitmentCount, commitmentsActionable, freshest, pendingRows } = await import('../../lib/pending.ts');
 const { mustKeepOriginal } = await import('../../lib/shrink-image.ts');
 const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN, TIKTOK_EMBED_ORIGIN } = await import('../../lib/song.ts');
 const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
@@ -91,7 +92,7 @@ const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 const { dedicationSchema } = await import('../../lib/validation.ts');
 const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX } = await import('../../lib/playlist.ts');
 const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction } = await import('../../app/actions.ts');
-const { pendingFor, pendingNotice, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
+const { pendingFor, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
 const { CARD_GROUPS, CARD_SHORT_MAX, CARD_LONG_MAX, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX } = await import('../../lib/card.ts');
 const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileCardSchema } = await import('../../lib/validation.ts');
 const { PreviewRepo, PREVIEW_USERS, resetPreview } = await import('../../lib/data/preview-repo.ts');
@@ -106,7 +107,8 @@ function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () =>
       : op === 'neq' ? row[column] !== value
         : op === 'is' ? (row[column] ?? null) === value
           : op === 'in' ? value.includes(row[column])
-            : op === 'lte' ? row[column] <= value : true;
+            : op === 'lte' ? row[column] <= value
+              : op === 'gte' ? row[column] >= value : true;
   const answer = (q) => {
     const rows = (tables[q.table] ??= []);
     const found = rows.filter((row) => q.filters.every((f) => matches(row, f)));
@@ -193,6 +195,7 @@ test('repo: todas las lecturas se acotan al espacio activo', async () => {
   await repo.listFavorites(); await repo.listMemories(); await repo.listPlans(); await repo.listVouchers();
   await repo.latestNudge(); await repo.exportData();
   await repo.listCommitments(); await repo.pendingCommitments(); await repo.listProfileCards();
+  await repo.unreadNotes(); await repo.countNudges(); await repo.countNudges('2026-01-01T05:00:00.000Z');
   assert.equal(await repo.getNote('nota-a'), null, 'una notica de otro espacio no se abre aquí');
   assert.deepEqual(unscoped(client.log, B), []);
   for (const q of client.log.filter((x) => x.table === 'rpc:sealed_notes' || x.table === 'rpc:export_my_data')) {
@@ -1924,14 +1927,10 @@ test('acción: marcar un aviso exige un id válido, no revalida y un fallo no es
 const sql = (name) => readFileSync(new URL(`../../supabase/migrations/${name}`, import.meta.url), 'utf8');
 const UUID = '5b1c2f0e-1111-4111-8111-111111111111';
 
-test('compromisos: qué espera algo de mí y cómo se avisa', () => {
+test('compromisos: qué espera algo de mí', () => {
   const c = (proposedBy, changeRequest = null, signedAt = null) => ({ proposedBy, changeRequest, signedAt });
   const list = [c('ana'), c('ana', 'mejor a las 9'), c('yo'), c('yo', 'mejor a las 9'), c('ana', null, '2026-12-01T00:00:00Z'), c(null, null, '2026-12-01T00:00:00Z')];
   assert.deepEqual(pendingFor(list, 'yo'), { toSign: 1, toReview: 1 });
-  assert.equal(pendingNotice({ toSign: 0, toReview: 0 }), null);
-  assert.equal(pendingNotice({ toSign: 1, toReview: 0 }), 'Hay un compromiso esperando tu firma.');
-  assert.equal(pendingNotice({ toSign: 3, toReview: 2 }), 'Hay 3 compromisos esperando tu firma. Te pidieron cambios en 2 compromisos.');
-  assert.equal(pendingNotice({ toSign: 0, toReview: 1 }), 'Te pidieron un cambio en un compromiso.');
 });
 
 test('compromisos: las medidas y las claves de la ficha son las mismas de la base', () => {
@@ -2039,7 +2038,7 @@ test('repo: el aviso de Inicio no tumba la pantalla si la tabla falla', async ()
   const from = client.from;
   const chain = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? (res) => res({ data: null, error: { code: 'PGRST205' } }) : () => chain) });
   client.from = (table) => (table === 'commitments' ? chain : from(table));
-  assert.deepEqual(await (await SupabaseRepo.create()).pendingCommitments(), { toSign: 0, toReview: 0 });
+  assert.equal(await (await SupabaseRepo.create()).pendingCommitments(), null);
 });
 
 // ---- La vista previa aplica las mismas reglas que la base.
@@ -2193,4 +2192,132 @@ test('acción: si firmar falla por un texto cambiado, la pantalla se repinta con
   usActions({ signCommitment: async () => { throw new RepoError('stale', 'El texto cambió mientras lo leías.'); } });
   assert.deepEqual(await signCommitmentAction({ id: UUID, revision: 1 }), { ok: false, error: 'El texto cambió mientras lo leías.' });
   assert.equal(globalThis.fake.revalidated.length, 1);
+});
+
+// ------------------------------------------- Tienes pendiente y «Pensé en ti»
+
+test('pendientes: una fila por tipo, con su enlace; sin nada (o sin poder cargarlo) no hay filas', () => {
+  assert.deepEqual(pendingRows(null, null), []);
+  assert.deepEqual(pendingRows({ count: 0, latestId: null }, { toSign: 0, toReview: 0 }), []);
+  assert.deepEqual(pendingRows({ count: 1, latestId: 'n1' }, { toSign: 1, toReview: 1 }), [
+    { kind: 'notes', text: '1 notica sin abrir', href: '/notica/n1' },
+    { kind: 'sign', text: '1 compromiso espera tu firma', href: '/compromisos' },
+    { kind: 'review', text: 'Te pidieron un cambio en 1 compromiso', href: '/compromisos' },
+  ]);
+  assert.deepEqual(pendingRows({ count: 3, latestId: 'n1' }, { toSign: 2, toReview: 2 }).map((r) => [r.text, r.href]), [
+    ['3 noticas sin abrir', '/noticas?ver=recibidas'],
+    ['2 compromisos esperan tu firma', '/compromisos'],
+    ['Te pidieron cambios en 2 compromisos', '/compromisos'],
+  ]);
+  assert.deepEqual(pendingRows(null, { toSign: 1, toReview: 0 }).map((r) => r.kind), ['sign']);
+});
+
+test('pendientes: el número cuenta compromisos, solo cuando se puede responder', () => {
+  assert.equal(commitmentCount(null), 0);
+  assert.equal(commitmentCount({ toSign: 2, toReview: 1 }), 3);
+  assert.equal(badgeLabel(1), '1 compromiso pendiente');
+  assert.equal(badgeLabel(4), '4 compromisos pendientes');
+  const partner = { id: 'b', displayName: 'Bea' };
+  assert.equal(commitmentsActionable({ partner, space: { paused: false } }), true);
+  assert.equal(commitmentsActionable({ partner, space: { paused: true } }), false);
+  assert.equal(commitmentsActionable({ partner: null, space: { paused: false } }), false);
+});
+
+test('pendientes: entre el número del layout y el de una página manda el leído más tarde', () => {
+  const layout = badgeReading(1, 100);
+  assert.equal(freshest(layout, null).count, 1);
+  assert.equal(freshest(layout, badgeReading(0, 200)).count, 0);
+  assert.equal(freshest(layout, badgeReading(5, 50)).count, 1, 'una página vieja del caché no pisa al layout');
+});
+
+test('«Pensé en ti»: el día empieza a la medianoche de Bogotá', () => {
+  // 04:59:59.999Z todavía es el día anterior en Bogotá; a las 05:00Z empieza el nuevo.
+  assert.equal(startOfDayInBogota(new Date('2026-03-10T04:59:59.999Z')), '2026-03-09T05:00:00.000Z');
+  assert.equal(startOfDayInBogota(new Date('2026-03-10T05:00:00.000Z')), '2026-03-10T05:00:00.000Z');
+  assert.equal(startOfDayInBogota(new Date('2026-03-10T23:59:00.000Z')), '2026-03-10T05:00:00.000Z');
+  assert.equal(startOfDayInBogota(new Date('2027-01-01T02:00:00.000Z')), '2026-12-31T05:00:00.000Z');
+  assert.equal(formatTimes(1), '1 vez');
+  assert.equal(formatTimes(2), '2 veces');
+});
+
+test('repo: sin abrir son las entregadas, propias y sin lectura; las programadas no cuentan', async () => {
+  const client = world();
+  const to = (id, delivered_at, extra = {}) => ({ id, space_id: B, recipient_id: ME, status: 'sent', delivered_at, ...extra });
+  client.tables.notes = [
+    to('nueva', '2020-03-01T00:00:00Z', { note_reads: [] }),
+    to('leida', '2020-02-01T00:00:00Z', { note_reads: [{ user_id: ME }] }),
+    to('vieja', '2020-01-01T00:00:00Z', { note_reads: [] }),
+    to('programada', '2999-01-01T00:00:00Z', { note_reads: [] }),
+    to('borrador', null, { status: 'draft' }),
+    to('otro-espacio', '2020-01-01T00:00:00Z', { space_id: A }),
+    to('enviada-por-mi', '2020-01-01T00:00:00Z', { recipient_id: 'bea' }),
+  ];
+  assert.deepEqual(await (await SupabaseRepo.create()).unreadNotes(), { count: 2, latestId: 'nueva' });
+});
+
+test('repo: «Pensé en ti» cuenta solo lo recibido de la pareja, sin bajar filas', async () => {
+  const client = world();
+  const nudge = (created_at, extra = {}) => ({ space_id: B, from_user: 'bea', to_user: ME, created_at, ...extra });
+  client.tables.nudges = [
+    nudge('2026-03-09T12:00:00.000Z'),
+    nudge('2026-03-10T05:00:00.000Z'),
+    nudge('2026-03-10T09:00:00.000Z'),
+    nudge('2026-03-10T09:00:00.000Z', { from_user: ME, to_user: 'bea' }),
+    nudge('2026-03-10T09:00:00.000Z', { space_id: A, from_user: 'ana' }),
+  ];
+  const calls = [];
+  const from = client.from;
+  client.from = (table) => {
+    const builder = from(table);
+    if (table !== 'nudges') return builder;
+    return new Proxy(builder, { get: (t, prop) => (prop === 'select' ? (...args) => { calls.push(args); return t.select(...args); } : t[prop]) });
+  };
+  const repo = await SupabaseRepo.create();
+  assert.equal(await repo.countNudges(), 3);
+  assert.equal(await repo.countNudges('2026-03-10T05:00:00.000Z'), 2);
+  assert.deepEqual(calls[0][1], { count: 'exact', head: true });
+});
+
+test('repo: si las cuentas fallan no hay número (ni cero ni error)', async () => {
+  const failures = [
+    (res) => res({ data: null, count: null, error: { code: '57014' } }),
+    // Como un 404 sin cuerpo en una petición HEAD: ni error ni cuenta.
+    (res) => res({ data: null, count: null, error: null }),
+    (_res, rej) => rej(new TypeError('fetch failed')),
+  ];
+  for (const then of failures) {
+    const client = world();
+    const from = client.from;
+    const chain = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? (res, rej) => new Promise((ok, ko) => then(ok, ko)).then(res, rej) : () => chain) });
+    client.from = (table) => (['nudges', 'commitments', 'notes'].includes(table) ? chain : from(table));
+    const repo = await SupabaseRepo.create();
+    assert.equal(await repo.countNudges(), null);
+    assert.equal(await repo.unreadNotes(), null);
+    const commitments = await repo.pendingCommitments();
+    // Sin error ni filas, la lista vacía es una respuesta válida.
+    assert.ok(commitments === null || commitmentCount(commitments) === 0);
+  }
+});
+
+test('vista previa: mismas cuentas que Supabase (sin abrir, «Pensé en ti» y sin pareja)', async () => {
+  resetPreview('demo', { nudges: { today: 2, before: 3 } });
+  globalThis.fake = { jar: { noticas_preview_user: 'laura' }, cookie: undefined };
+  const laura = await PreviewRepo.create();
+  // Tres sin abrir; la programada de Iván (llega en 9 horas) no cuenta.
+  assert.equal((await laura.unreadNotes()).count, 3);
+  assert.equal((await laura.listSealed()).length, 1);
+  assert.equal(await laura.countNudges(), 5);
+  assert.equal(await laura.countNudges(startOfDayInBogota()), 2);
+  const { latestId } = await laura.unreadNotes();
+  await laura.markRead(latestId);
+  assert.equal((await laura.unreadNotes()).count, 2);
+
+  globalThis.fake = { jar: { noticas_preview_user: 'ivan' }, cookie: undefined };
+  assert.equal(await (await PreviewRepo.create()).countNudges(), 0, 'los que uno manda no cuentan');
+
+  globalThis.fake = { jar: { noticas_preview_user: 'extrano' }, cookie: undefined };
+  const sam = await PreviewRepo.create();
+  await sam.createSpace();
+  assert.equal(await sam.countNudges(), null);
+  resetPreview('demo');
 });

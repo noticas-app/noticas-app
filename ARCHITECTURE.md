@@ -74,7 +74,7 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | `notes.edited_at` | La pone el trigger cuando cambia el texto o el enlace de una notica ya entregada; el cliente no puede escribirla. |
 | `notes.opening_effect` | Efecto de la primera apertura (`ninguno`, `confeti`, `escarcha`, `petalos`), elegido por quien escribe. Como el papel, el trigger no deja cambiarlo después de entregada. |
 | `note_reactions` única por (nota, persona) | Una reacción por persona, cambiable. Solo quien recibe reacciona. Sin contadores. |
-| Tabla `nudges` («Pensé en ti») | Límite de uno cada 10 min; sin estadísticas en la interfaz. |
+| Tabla `nudges` («Pensé en ti») | Límite de uno cada 10 min. Quien lo recibe ve cuántas veces fue (hoy y en total); no hay lista ni historial en la interfaz. |
 | `memories` con `note_id`, `anecdote`, `song_url`, `photo_path` | Un recuerdo puede nacer de una notica. |
 | `push_subscriptions` con `p256dh`/`auth` separados | Validación por columna. |
 | `notification_preferences.thinking_of_you` en `false` | «Pensé en ti» es opt-in. |
@@ -106,7 +106,25 @@ Un acuerdo tiene dos estados: **pendiente** (`signed_at` nulo) y **sellado**.
 3. `sign_commitment(id, revision)` bloquea la fila, comprueba que la versión sea la que se estaba viendo y fija `signed_by`, `signed_at` y los dos nombres. Si el texto cambió, falla y la pantalla muestra el nuevo.
 4. Sellado, el trigger `commitments_keep_sealed` rechaza cualquier UPDATE o DELETE directo. Solo pasan las cascadas: borrar el espacio, o dejar en nulo `proposed_by`/`signed_by` al borrarse una cuenta.
 
-`/inicio` muestra un aviso cuando hay algo por firmar o un cambio pedido (`pendingCommitments`, que nunca hace fallar la página). Lo que se está escribiendo se guarda con `lib/drafts.ts` hasta enviarlo o cancelar.
+Lo que espera algo de cada persona (firmar o atender un cambio pedido) se muestra como se explica en «Tienes pendiente». Lo que se está escribiendo se guarda con `lib/drafts.ts` hasta enviarlo o cancelar.
+
+## Tienes pendiente
+
+No se guarda nada nuevo: lo pendiente se deriva en cada lectura (`lib/pending.ts`), así que desaparece solo al resolverlo.
+
+| Fila en Inicio | De dónde sale | Se limpia al |
+| --- | --- | --- |
+| Noticas sin abrir | Recibidas en el espacio activo, ya entregadas (una programada no cuenta) y sin lectura propia en `note_reads`. Se revisan las 500 más nuevas. | Abrirla |
+| Compromisos por firmar | Pendientes que propuso la otra persona y sin pedido de cambio abierto | Firmar o pedir un cambio |
+| Cambios pedidos | Pendientes propios con `change_request` | Editar o retirar |
+
+Los compromisos solo cuentan con pareja y sin pausa; su suma es el número de «Rincones» y de «Compromisos». `getPending()` (`lib/pending-server.ts`) hace las dos consultas en paralelo y las comparte entre el layout y la página de una misma petición; si una falla, no se muestra esa parte.
+
+El layout no se repinta al navegar entre páginas. Las acciones propias llaman `revalidatePath("/", "layout")`, y además Inicio y Compromisos le pasan al shell el número que acaban de leer (`SyncPending`; manda la lectura más nueva). Lo que proponga la otra persona se ve al abrir Inicio o Compromisos, o al volver a la app: `commitments` no está en Realtime.
+
+## «Pensé en ti»: cuentas
+
+Inicio muestra cuántas veces lo mandó la pareja desde la medianoche de Bogotá (`startOfDayInBogota`) y Recuerdos el total en el espacio. Son consultas de solo cuenta (`countNudges`): sin pareja, en cero o si fallan no se muestra nada.
 
 ## Nosotros
 

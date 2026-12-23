@@ -8,6 +8,8 @@ Además tienen **Nuestra playlist**: las canciones de YouTube y Spotify que se d
 
 Y dos rincones sobre ustedes: **Compromisos**, acuerdos que una persona propone y la otra firma (una vez firmados no se pueden editar ni borrar desde la app), y **Nosotros**, una ficha por persona con sus gustos, tallas, fechas y lo que quiera contar, para no tener que adivinar.
 
+Al entrar, **Tienes pendiente** reúne las noticas sin abrir y los compromisos que esperan algo de ti; «Rincones» lleva el número de esos compromisos. El botón **Pensé en ti** le llega a la otra persona, que ve cuántas veces fue hoy (en Inicio) y en total (en Recuerdos).
+
 Lo recibido llega cerrado la primera vez (la carta con sello de lacre, lo demás doblado o en su sobre) y se abre con un toque, con el efecto que haya elegido quien lo escribió (confeti, escarcha, pétalos o ninguno). Las sorpresas programadas muestran una cuenta regresiva y, si se tocan antes de tiempo, explican quién las dejó y cuándo se abren.
 
 > No todo lo bonito necesita ser una gran declaración. A veces basta una notica.

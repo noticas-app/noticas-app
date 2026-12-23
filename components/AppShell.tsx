@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { feel } from "@/lib/feel";
+import { freshest, type BadgeReading } from "@/lib/pending";
 import { CornersSheet, cornersFor, isCurrentCorner, isInCorners } from "./CornersSheet";
 import { IconHome, IconNotes, IconPen, IconProfile, IconSpark } from "./icons";
 import { LinkPending } from "./LinkPending";
 import { Wordmark } from "./Logo";
+import { PendingBadge, ReportPending } from "./PendingBadge";
 
 type Destination = { href: string; label: string; Icon: (p: { size?: number }) => React.ReactNode };
 
@@ -58,7 +60,11 @@ function Scribble({ className = "" }: { className?: string }) {
   );
 }
 
-export function AppShell({ children, preview, switcher, vales }: { children: React.ReactNode; preview: boolean; switcher: React.ReactNode; vales: boolean }) {
+export function AppShell({ children, preview, switcher, vales, badge }: {
+  children: React.ReactNode; preview: boolean; switcher: React.ReactNode; vales: boolean;
+  /** Compromisos que esperan algo de quien mira, según el layout. */
+  badge: BadgeReading;
+}) {
   const pathname = usePathname();
   const writing = pathname.startsWith("/escribir");
   const keyboard = useKeyboardOpen();
@@ -67,12 +73,16 @@ export function AppShell({ children, preview, switcher, vales }: { children: Rea
   const cornersId = useId();
   const cornersHeadingId = useId();
   const inCorners = isInCorners(pathname);
+  const [reported, setReported] = useState<BadgeReading | null>(null);
+  const report = useCallback((r: BadgeReading) => setReported((prev) => (prev && prev.at >= r.at ? prev : r)), []);
+  const pending = freshest(badge, reported).count;
   // Safari no enfoca los botones al tocarlos: el foco se devuelve a mano.
   const closeCorners = () => {
     setCornersOpen(false);
     cornersTrigger.current?.focus({ preventScroll: true });
   };
   return (
+    <ReportPending.Provider value={report}>
     <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
 
       {/* Escritorio: columna lateral tranquila, como el borde de un cuaderno. */}
@@ -91,9 +101,12 @@ export function AppShell({ children, preview, switcher, vales }: { children: Rea
           <ul className="flex flex-col gap-1">
             {HOME.map((item) => <SideItem key={item.href} {...item} active={isActive(pathname, item.href)} />)}
             <li className="mt-3 mb-2">
-              <p id={cornersHeadingId} className="px-3 pb-1 text-[0.8rem] text-ink-soft">Rincones</p>
+              <div className="flex items-center gap-2 px-3 pb-1">
+                <p id={cornersHeadingId} className="text-[0.8rem] text-ink-soft">Rincones</p>
+                <PendingBadge count={pending} />
+              </div>
               <ul className="flex flex-col gap-1" aria-labelledby={cornersHeadingId}>
-                {cornersFor(vales).map(({ href, label, Icon }) => <SideItem key={href} href={href} label={label} Icon={Icon} active={isCurrentCorner(pathname, href)} />)}
+                {cornersFor(vales).map(({ href, label, Icon }) => <SideItem key={href} href={href} label={label} Icon={Icon} active={isCurrentCorner(pathname, href)} badge={href === "/compromisos" ? pending : 0} />)}
               </ul>
             </li>
             <SideItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
@@ -140,10 +153,11 @@ export function AppShell({ children, preview, switcher, vales }: { children: Rea
                 aria-expanded={cornersOpen}
                 aria-controls={cornersOpen ? cornersId : undefined}
                 aria-current={inCorners ? "true" : undefined}
-                className={`${tabClass(inCorners)} w-full cursor-pointer`}
+                className={`${tabClass(inCorners)} relative w-full cursor-pointer`}
                 data-testid="corners-open"
               >
                 <TabContent label="Rincones" Icon={IconSpark} active={inCorners} />
+                <PendingBadge count={pending} className="absolute left-1/2 top-0.5 ml-1.5" />
               </button>
             </li>
             <NavItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
@@ -152,12 +166,13 @@ export function AppShell({ children, preview, switcher, vales }: { children: Rea
       )}
 
       {/* Fuera de la tira: la hoja no depende de que la barra siga visible. */}
-      {cornersOpen && <CornersSheet id={cornersId} pathname={pathname} vales={vales} onClose={closeCorners} />}
+      {cornersOpen && <CornersSheet id={cornersId} pathname={pathname} vales={vales} pending={pending} onClose={closeCorners} />}
     </div>
+    </ReportPending.Provider>
   );
 }
 
-function SideItem({ href, label, Icon, active }: Destination & { active: boolean }) {
+function SideItem({ href, label, Icon, active, badge = 0 }: Destination & { active: boolean; badge?: number }) {
   return (
     <li>
       <Link
@@ -170,6 +185,7 @@ function SideItem({ href, label, Icon, active }: Destination & { active: boolean
           {label}
           {active && <Scribble className="absolute -bottom-2 left-0" />}
         </span>
+        <PendingBadge count={badge} className="ml-auto" />
       </Link>
     </li>
   );

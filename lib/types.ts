@@ -310,6 +310,8 @@ export type Commitment = {
 };
 
 export type PendingCommitments = { toSign: number; toReview: number };
+/** Lo recibido que se puede abrir y sigue sin abrir; `latestId` es la más nueva de ellas. */
+export type UnreadNotes = { count: number; latestId: string | null };
 export type CommitmentInput = { spaceId: string; title: string; detail: string | null };
 /** `revision` y `requestRevision` son lo que quien edita tenía a la vista. */
 export type CommitmentEdit = { id: string; revision: number; requestRevision: number; title: string; detail: string | null };

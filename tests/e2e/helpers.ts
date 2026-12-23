@@ -1,8 +1,9 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 
 /** `legacyLink`: la cartica de ejemplo trae un enlace guardado que ya no pasa la validación (puerto y usuario en un host de YouTube). */
-export async function resetData(page: Page, seed: "demo" | "empty" = "demo", opts: { legacyLink?: boolean } = {}) {
-  const r = await page.request.post(`/api/preview/reset?seed=${seed}${opts.legacyLink ? "&legacyLink=1" : ""}`);
+export async function resetData(page: Page, seed: "demo" | "empty" = "demo", opts: { legacyLink?: boolean; nudges?: { today: number; before: number } } = {}) {
+  const nudges = opts.nudges ? `&nudgesToday=${opts.nudges.today}&nudgesBefore=${opts.nudges.before}` : "";
+  const r = await page.request.post(`/api/preview/reset?seed=${seed}${opts.legacyLink ? "&legacyLink=1" : ""}${nudges}`);
   expect(r.ok()).toBeTruthy();
 }
 

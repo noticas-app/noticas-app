@@ -1,7 +1,7 @@
 import type {
   Account, Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
-  Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch,
+  Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
 /**
@@ -44,6 +44,8 @@ export interface Repo {
   listSent(opts?: { archived?: boolean; limit?: number }): Promise<NoteSummary[]>;
   listDrafts(): Promise<NoteSummary[]>;
   listSealed(): Promise<SealedNote[]>;
+  /** Para «Tienes pendiente». Null si no se pudo cargar; nunca lanza. */
+  unreadNotes(): Promise<UnreadNotes | null>;
   listFavorites(): Promise<NoteSummary[]>;
   getNote(id: string): Promise<NoteDetail | null>;
 
@@ -60,6 +62,12 @@ export interface Repo {
   setFavorite(id: string, favorite: boolean): Promise<void>;
 
   latestNudge(): Promise<Nudge | null>;
+  /**
+   * Cuántos «Pensé en ti» te mandó la pareja en el espacio activo, desde
+   * `since` o en total. Null sin pareja o si no se pudo contar: nunca un número
+   * equivocado, y nunca lanza.
+   */
+  countNudges(since?: string): Promise<number | null>;
   sendNudge(spaceId: string): Promise<void>;
 
   listMemories(): Promise<Memory[]>;
@@ -101,8 +109,8 @@ export interface Repo {
 
   /** Los compromisos del espacio activo, del más nuevo al más viejo. */
   listCommitments(): Promise<Commitment[]>;
-  /** Para el aviso de Inicio. Nunca lanza por no poder cargarlo. */
-  pendingCommitments(): Promise<PendingCommitments>;
+  /** Para «Tienes pendiente» y el número de Rincones. Null si no se pudo cargar; nunca lanza. */
+  pendingCommitments(): Promise<PendingCommitments | null>;
   proposeCommitment(input: CommitmentInput): Promise<{ id: string }>;
   /** Solo quien lo propuso y mientras está pendiente. */
   editCommitment(input: CommitmentEdit): Promise<void>;

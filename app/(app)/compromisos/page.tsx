@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { IlluPact } from "@/components/illustrations";
+import { SyncPending } from "@/components/PendingBadge";
 import { tapePattern } from "@/components/paper";
 import { WaxSeal } from "@/components/WaxSeal";
+import { pendingFor } from "@/lib/commitments";
 import { getRepo } from "@/lib/data";
+import { badgeReading, commitmentCount, commitmentsActionable } from "@/lib/pending";
 import { formatLongDate } from "@/lib/time";
 import type { Commitment } from "@/lib/types";
 import { PendingCommitment, ProposeCommitment } from "./CommitmentForms";
@@ -22,6 +25,8 @@ export default async function CommitmentsPage() {
 
   return (
     <div className="flex max-w-4xl flex-col gap-10">
+      {/* La lista recién leída corrige el número de «Rincones» (el layout no se repinta al navegar). */}
+      <SyncPending {...badgeReading(commitmentCount(commitmentsActionable(viewer) ? pendingFor(list, me) : null))} />
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-[2.15rem] font-[420] leading-tight">Compromisos</h1>

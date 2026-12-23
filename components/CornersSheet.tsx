@@ -5,6 +5,7 @@ import { useEffect, useId, useRef } from "react";
 import { IconArchive, IconClose, IconMemories, IconMusic, IconPact, IconPin, IconSpark, IconUs } from "./icons";
 import { IlluBox, IlluCamera, IlluPact, IlluPencilNote, IlluRecord, IlluTicket, IlluTwo } from "./illustrations";
 import { LinkPending } from "./LinkPending";
+import { PendingBadge } from "./PendingBadge";
 
 /** Los rincones de Noticas: la hoja del móvil usa la ilustración y la columna de escritorio, el icono. */
 const CORNERS = [
@@ -30,7 +31,7 @@ export function isInCorners(pathname: string) {
 }
 
 /** Hoja inferior para saltar a un rincón sin salir antes de la pantalla actual. */
-export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pathname: string; vales: boolean; onClose: () => void }) {
+export function CornersSheet({ id, pathname, vales, pending, onClose }: { id: string; pathname: string; vales: boolean; pending: number; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const openedAt = useRef(pathname);
   const titleId = useId();
@@ -86,6 +87,7 @@ export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pat
                 >
                   <span className="grid w-13 shrink-0 place-items-center"><Art size={42} /></span>
                   <span>{label}</span>
+                  {href === "/compromisos" && <PendingBadge count={pending} className="ml-auto mr-1" />}
                   <LinkPending />
                 </Link>
               </li>

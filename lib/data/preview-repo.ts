@@ -2,16 +2,18 @@ import "server-only";
 import { cookies } from "next/headers";
 import { CARD_EXTRAS_MAX, mergeExtras } from "../card";
 import { pendingFor } from "../commitments";
+import { UNREAD_SCAN_LIMIT } from "../pending";
 import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
 import { isClosed, sealUnopened } from "../opening";
 import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor } from "../playlist";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
+import { startOfDayInBogota } from "../time";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistEntry, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
-  Commitment, CommitmentEdit, CommitmentInput, ProfileCard, ProfileCardPatch,
+  Commitment, CommitmentEdit, CommitmentInput, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
 /**
@@ -170,10 +172,15 @@ function store(): Store {
   g.__noticasPreview ??= seedStore("demo");
   return g.__noticasPreview;
 }
-export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number; announcement?: "ivan" | "laura"; confirm?: boolean } = {}) {
+export function resetPreview(kind: "demo" | "empty", opts: {
+  legacyLink?: boolean; playlist?: number; announcement?: "ivan" | "laura"; confirm?: boolean;
+  nudges?: { today: number; before: number };
+} = {}) {
   const fresh = seedStore(kind);
   g.__noticasPreview = fresh;
   if (opts.playlist) seedLongPlaylist(fresh, opts.playlist);
+  // Solo pruebas: «Pensé en ti» de Iván a Laura, repartidos a los dos lados de la medianoche de Bogotá.
+  if (opts.nudges) seedNudges(fresh, opts.nudges);
   // Solo pruebas: un aviso pendiente, con texto neutro. Sin pedirlo no hay ninguno.
   if (opts.announcement) {
     fresh.announcements.push({
@@ -188,6 +195,16 @@ export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolea
     const legacy = fresh.notes.find((x) => x.musicUrl?.startsWith("https://open.spotify.com/"));
     if (legacy) legacy.musicUrl = LEGACY_LINK;
   }
+}
+
+/** Solo pruebas: `today` avisos desde la medianoche de hoy y `before` de días anteriores (reemplazan al de ejemplo). */
+function seedNudges(s: Store, { today, before }: { today: number; before: number }) {
+  const midnight = Date.parse(startOfDayInBogota());
+  const at = (ms: number) => ({ spaceId: s.spaces[0].id, from: I, to: L, at: new Date(ms).toISOString() });
+  s.nudges = [
+    ...Array.from({ length: before }, (_, i) => at(midnight - (before - i) * 3600e3)),
+    ...Array.from({ length: today }, (_, i) => at(Math.min(midnight + i, Date.now()))),
+  ];
 }
 
 /**
@@ -531,6 +548,15 @@ export class PreviewRepo implements Repo {
       .map((n) => ({ id: n.id, authorId: n.authorId, kind: n.kind, paperColor: n.paperColor, deliveredAt: n.deliveredAt! }));
   }
 
+  async unreadNotes(): Promise<UnreadNotes | null> {
+    const { me, spaceId } = await this.ctx();
+    const unread = store().notes
+      .filter((n) => n.spaceId === spaceId && n.recipientId === me && this.canSee(n, me))
+      .sort((a, b) => b.deliveredAt!.localeCompare(a.deliveredAt!)).slice(0, UNREAD_SCAN_LIMIT)
+      .filter((n) => !store().reads.has(`${n.id}:${me}`));
+    return { count: unread.length, latestId: unread[0]?.id ?? null };
+  }
+
   async listFavorites() {
     const { me, spaceId } = await this.ctx();
     return store().notes.filter((n) => n.spaceId === spaceId && store().favs.has(`${n.id}:${me}`) && this.canSee(n, me)).map((n) => this.decorate(n, me));
@@ -691,6 +717,12 @@ export class PreviewRepo implements Repo {
     const { me, spaceId } = await this.ctx();
     const n = store().nudges.filter((x) => x.spaceId === spaceId && x.to === me && Date.now() - new Date(x.at).getTime() < 12 * 3600e3).at(-1);
     return n ? { fromId: n.from, at: n.at } : null;
+  }
+
+  async countNudges(since?: string) {
+    const { me, spaceId, partner } = await this.ctx();
+    if (!partner) return null;
+    return store().nudges.filter((x) => x.spaceId === spaceId && x.to === me && x.from === partner && (!since || x.at >= since)).length;
   }
 
   async sendNudge(expected: string) {

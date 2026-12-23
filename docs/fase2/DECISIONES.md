@@ -8,6 +8,8 @@ Más valor emocional con la menor complejidad visual. Se conservaron la paleta, 
 
 Lo que se descartó a propósito: corazones decorativos, degradados de color, confeti, contadores, rachas, «días juntos», sonidos activados por defecto, partículas, y cualquier copia romántica generada por la app. Los únicos textos que la app escribe son instrucciones y estados.
 
+Cambio posterior: la persona dueña pidió contar los «Pensé en ti» (decisión 65 en `docs/DECISIONS.md`). El resto del criterio sigue igual.
+
 ## Los 16 puntos del brief
 
 | # | Pedido | Qué se hizo |

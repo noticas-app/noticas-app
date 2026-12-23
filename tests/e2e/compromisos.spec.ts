@@ -53,8 +53,9 @@ test("proponer, avisar en Inicio, firmar con confirmación y quedar sellado para
   await expect(card(page, "Cocinar juntos").getByTestId("commitment-sign")).toHaveCount(0);
 
   const laura = await newSession(browser, "laura");
-  await expect(laura.page.getByTestId("commitment-notice")).toContainText("Hay un compromiso esperando tu firma.");
-  await laura.page.getByTestId("commitment-notice").click();
+  // El de ejemplo de Laura es suyo: este es el único que espera su firma.
+  await expect(laura.page.getByTestId("pending-sign")).toContainText("1 compromiso espera tu firma");
+  await laura.page.getByTestId("pending-sign").click();
   await laura.page.waitForURL("**/compromisos");
   const mine = card(laura.page, "Cocinar juntos");
   await expect(mine.getByTestId("commitment-edit")).toHaveCount(0);
@@ -77,7 +78,7 @@ test("proponer, avisar en Inicio, firmar con confirmación y quedar sellado para
   await expect(sealed(page).filter({ hasText: "Cocinar juntos" })).toBeVisible();
   await expect(sealed(page).getByRole("button")).toHaveCount(0);
   await laura.page.goto("/inicio");
-  await expect(laura.page.getByTestId("commitment-notice")).toHaveCount(0);
+  await expect(laura.page.getByTestId("pending-sign")).toHaveCount(0);
   await laura.ctx.close();
 });
 
@@ -93,7 +94,7 @@ test("pedir un cambio: quien propuso lo ve, lo atiende y entonces se firma", asy
   await expect(theirs.getByTestId("commitment-status")).toContainText("Pediste un cambio");
 
   await page.goto("/inicio");
-  await expect(page.getByTestId("commitment-notice")).toContainText("Te pidieron un cambio");
+  await expect(page.getByTestId("pending-review")).toContainText("Te pidieron un cambio");
   await page.goto("/compromisos");
   const mine = card(page, "Llamarnos al llegar");
   await expect(mine.getByTestId("commitment-request")).toContainText("no siempre puedo llamar");
@@ -246,7 +247,8 @@ test("lo que se estaba escribiendo sobrevive a cambiar de pantalla; cancelar, en
   await page.reload();
   await expect(page.getByTestId("commitment-title")).toHaveValue("Una caminata los domingos");
   await page.getByTestId("commitment-save").click();
-  await expect(card(page, "domingos").getByTestId("commitment-edit-form")).toHaveCount(0);
+  // En toda la página: otro compromiso de la semilla también dice «domingos».
+  await expect(page.getByTestId("commitment-edit-form")).toHaveCount(0);
   expect(await drafts(page)).toBe(0);
 
   const laura = await newSession(browser, "laura");
@@ -314,7 +316,8 @@ test("en pausa se leen y no hay nada que tocar", async ({ browser, page }) => {
   await expect(pending(page).getByRole("button")).toHaveCount(0);
   await expect(page.getByTestId("commitment-new")).toHaveCount(0);
   await page.goto("/inicio");
-  await expect(page.getByTestId("commitment-notice")).toHaveCount(0);
+  await expect(page.getByTestId("pending-sign")).toHaveCount(0);
+  await expect(page.getByTestId("pending-badge")).toHaveCount(0);
   await laura.ctx.close();
 });
 

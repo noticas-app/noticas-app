@@ -6,13 +6,15 @@ import { LinkPending } from "@/components/LinkPending";
 import { Wordmark } from "@/components/Logo";
 import { NoteWall } from "@/components/NoteWall";
 import { NudgeButton } from "@/components/NudgeButton";
+import { SyncPending } from "@/components/PendingBadge";
+import { PendingCard } from "@/components/PendingCard";
 import { NoteCard, SealedCard } from "@/components/paper";
-import { pendingNotice } from "@/lib/commitments";
 import { getRepo } from "@/lib/data";
+import { commitmentCount, pendingRows } from "@/lib/pending";
+import { getPending } from "@/lib/pending-server";
 import { ambientAt } from "@/lib/sensory";
 import { getSensory } from "@/lib/sensory-server";
-import { greeting } from "@/lib/time";
-import { WaxSeal } from "@/components/WaxSeal";
+import { formatTimes, greeting, startOfDayInBogota } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Inicio" };
 
@@ -27,16 +29,15 @@ export default async function HomePage() {
   const viewer = await repo.getViewer();
   // Sin espacio, el layout redirige; aquí no hay nada que consultar.
   if (!viewer) return null;
-  const [received, sent, sealed, nudge, prefs, waiting] = await Promise.all([
+  const [received, sent, sealed, nudge, prefs, waiting, nudgesToday] = await Promise.all([
     repo.listReceived({ limit: 40 }),
     repo.listSent({ limit: 20 }),
     repo.listSealed(),
     repo.latestNudge(),
     getSensory(),
-    // Solo cuando se puede responder: con pareja y sin pausa.
-    viewer.partner && !viewer.space.paused ? repo.pendingCommitments() : null,
+    getPending(),
+    viewer.partner ? repo.countNudges(startOfDayInBogota()) : null,
   ]);
-  const notice = waiting && pendingNotice(waiting);
   const partner = viewer.partner?.displayName ?? "tu persona";
   const ambient = ambientAt();
 
@@ -50,7 +51,10 @@ export default async function HomePage() {
   const hasOpenWhen = received.some((n) => n.kind === "abre_cuando");
   const empty = !received.length && !sent.length && !sealed.length;
 
-  const subline = nudge
+  // Con la cuenta de hoy a la vista, la frase es esa: no se dice dos veces.
+  const subline = nudgesToday ? (
+    <span data-testid="nudges-today">{partner} pensó en ti {formatTimes(nudgesToday)} hoy <span aria-hidden="true">🤍</span></span>
+  ) : nudge
     ? `${partner} pensó en ti hace un ratico.`
     : unread.length || delDia
       ? "Alguien pensó en ti hoy."
@@ -78,13 +82,8 @@ export default async function HomePage() {
         {viewer.partner && !viewer.space.paused && <div><NudgeButton spaceId={viewer.spaceId} partnerName={partner} /></div>}
       </header>
 
-      {notice && (
-        <Link href="/compromisos" className="paper paper-mantequilla lift press mt-7 flex max-w-prose items-center gap-3 p-4" data-testid="commitment-notice">
-          <WaxSeal size={34} />
-          <span className="min-w-0">{notice}</span>
-          <LinkPending />
-        </Link>
-      )}
+      <PendingCard rows={pendingRows(waiting.notes, waiting.commitments)} />
+      {waiting.commitments && <SyncPending count={commitmentCount(waiting.commitments)} at={waiting.at} />}
 
       {!viewer.partner && (
         <section className="paper paper-crema mt-10 flex max-w-prose flex-col gap-4 p-6" data-testid="no-partner">

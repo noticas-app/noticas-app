@@ -177,7 +177,7 @@ test.describe("aviso en dos pasos", () => {
     await expect(notice(page).getByTestId("opening-effect")).toHaveAttribute("data-effect", "confeti");
 
     // El servidor ya no lo devuelve: un repintado no se lleva el cierre.
-    await expect(page.getByTestId("commitment-notice")).toHaveCount(0);
+    await expect(page.getByTestId("pending-sign")).toHaveCount(0);
     const ivan = await newSession(browser, "ivan");
     await ivan.page.goto("/compromisos");
     await expect(async () => {
@@ -186,7 +186,7 @@ test.describe("aviso en dos pasos", () => {
     }).toPass({ timeout: 15_000 });
     await ivan.page.getByTestId("commitment-title").fill("Algo nuevo");
     await ivan.page.getByTestId("commitment-save").click();
-    await expect(page.getByTestId("commitment-notice")).toContainText("Hay un compromiso", { timeout: 10_000 });
+    await expect(page.getByTestId("pending-sign")).toContainText("1 compromiso espera tu firma", { timeout: 10_000 });
     await expect(title(page)).toHaveText("Gracias");
     await ivan.ctx.close();
 
