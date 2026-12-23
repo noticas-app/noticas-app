@@ -61,9 +61,10 @@ export function AccountDeletion({ deletesOn }: { deletesOn: string | null }) {
         <li>tu cuenta y tu perfil;</li>
         <li>todas las noticas que escribiste y también las que te escribieron a ti, con sus fotos y dibujos: la otra persona dejará de verlas;</li>
         <li>los vales, reacciones y favoritos, y las canciones que dedicaste;</li>
+        <li>tus fichas de «Nosotros» y los compromisos que propusiste y siguen sin firmar;</li>
         <li>los espacios en los que no haya nadie más.</li>
       </ul>
-      <p className="text-[0.95rem]">Se quedan para la otra persona los recuerdos (con sus fotos) y los planes de los espacios compartidos. Descarga tus datos antes si quieres conservarlos.</p>
+      <p className="text-[0.95rem]">Se quedan para la otra persona los recuerdos (con sus fotos) y los planes de los espacios compartidos. También se quedan los compromisos ya firmados, con tu nombre. Descarga tus datos antes si quieres conservarlos.</p>
       <label className="text-[0.95rem]">Escribe «borrar» para confirmar
         <input value={confirm} onChange={(e) => setConfirm(e.target.value)} className={field} autoComplete="off" />
       </label>

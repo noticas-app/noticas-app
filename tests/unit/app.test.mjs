@@ -29,7 +29,8 @@ const STUBS = {
     };`,
   // Para probar app/actions.ts: lo de Next y de la sesión, falsos; los datos, los del repositorio falso.
   'next/headers': `export const headers = async () => new Headers(globalThis.fake?.requestHeaders ?? {});
-    export const cookies = async () => ({ get: () => undefined, set: () => {}, delete: () => {} });`,
+    // jar: las cookies que ve la vista previa (quién entró).
+    export const cookies = async () => ({ get: (name) => (globalThis.fake?.jar?.[name] ? { value: globalThis.fake.jar[name] } : undefined), set: () => {}, delete: () => {} });`,
   'next/navigation': `export const redirect = (to) => { throw new Error('redirect:' + to); };`,
   '@/lib/env': `export const isPreviewMode = () => false; export const emailLoginEnabled = () => false;`,
   '@/lib/supabase/server': `export const createSupabaseServerClient = async () => globalThis.fake.client;`,
@@ -89,8 +90,13 @@ const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 const { dedicationSchema } = await import('../../lib/validation.ts');
 const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX } = await import('../../lib/playlist.ts');
-const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction } = await import('../../app/actions.ts');
+const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction } = await import('../../app/actions.ts');
+const { pendingFor, pendingNotice, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
+const { CARD_GROUPS, CARD_SHORT_MAX, CARD_LONG_MAX, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX } = await import('../../lib/card.ts');
+const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileCardSchema } = await import('../../lib/validation.ts');
+const { PreviewRepo, PREVIEW_USERS, resetPreview } = await import('../../lib/data/preview-repo.ts');
 const { announcementFromRow } = await import('../../lib/announcement.ts');
+const { mergeExtras } = await import('../../lib/card.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
 function fakeClient(tables, { userId, rpc = {}, folders = {}, failRemove = () => false } = {}) {
@@ -171,7 +177,7 @@ function world({ cookie = B, pauses = [] } = {}) {
   return client;
 }
 
-const SCOPED = ['notes', 'memories', 'plans', 'vouchers', 'nudges'];
+const SCOPED = ['notes', 'memories', 'plans', 'vouchers', 'nudges', 'commitments', 'profile_cards'];
 const unscoped = (log, space) => log.filter((q) => SCOPED.includes(q.table) && q.op !== 'insert'
   && !q.filters.some(([op, column, value]) => op === 'eq' && column === 'space_id' && value === space)
   && !q.filters.some(([op, column]) => op === 'neq' && column === 'space_id'));
@@ -186,6 +192,7 @@ test('repo: todas las lecturas se acotan al espacio activo', async () => {
   await repo.listReceived(); await repo.listSent(); await repo.listDrafts(); await repo.listSealed();
   await repo.listFavorites(); await repo.listMemories(); await repo.listPlans(); await repo.listVouchers();
   await repo.latestNudge(); await repo.exportData();
+  await repo.listCommitments(); await repo.pendingCommitments(); await repo.listProfileCards();
   assert.equal(await repo.getNote('nota-a'), null, 'una notica de otro espacio no se abre aquí');
   assert.deepEqual(unscoped(client.log, B), []);
   for (const q of client.log.filter((x) => x.table === 'rpc:sealed_notes' || x.table === 'rpc:export_my_data')) {
@@ -1843,12 +1850,21 @@ test('acción: quitar una dedicatoria exige un id válido', async () => {
 const noticeRow = (extra = {}) => ({ id: 'aviso-1', user_id: ME, title: 'Aviso', body: 'Uno\nDos', link_path: '/playlist', link_label: 'Ver', seen_at: null, created_at: '2026-12-20T00:00:00Z', ...extra });
 
 test('avisos: el botón solo existe con texto y con una ruta interna', () => {
-  assert.deepEqual(announcementFromRow(noticeRow()), { id: 'aviso-1', title: 'Aviso', body: 'Uno\nDos', link: { path: '/playlist', label: 'Ver' } });
+  assert.deepEqual(announcementFromRow(noticeRow()), { id: 'aviso-1', title: 'Aviso', body: 'Uno\nDos', link: { path: '/playlist', label: 'Ver' }, confirm: null });
   for (const link_path of [null, '//evil.example', 'https://evil.example', 'javascript:alert(1)', 'playlist', '/a?b=1', '/Mayus']) {
     assert.equal(announcementFromRow(noticeRow({ link_path })).link, null, String(link_path));
   }
   assert.equal(announcementFromRow(noticeRow({ link_label: null })).link, null);
   for (const bad of [null, undefined, noticeRow({ title: '' }), noticeRow({ body: null }), noticeRow({ id: 3 })]) assert.equal(announcementFromRow(bad), null);
+});
+
+test('avisos: con pregunta hay dos pasos; sin ella todo sigue como antes', () => {
+  assert.deepEqual(announcementFromRow(noticeRow({ confirm_question: '¿Leíste?', closing_title: 'Gracias', closing_body: 'Fin' })).confirm,
+    { question: '¿Leíste?', closingTitle: 'Gracias', closingBody: 'Fin' });
+  assert.deepEqual(announcementFromRow(noticeRow({ confirm_question: '¿Leíste?' })).confirm, { question: '¿Leíste?', closingTitle: null, closingBody: null });
+  for (const confirm_question of [null, undefined, '']) {
+    assert.equal(announcementFromRow(noticeRow({ confirm_question, closing_title: 'Gracias' })).confirm, null, String(confirm_question));
+  }
 });
 
 test('repo: el aviso pendiente viaja con la sesión, sin otra vuelta, y solo el propio', async () => {
@@ -1901,4 +1917,280 @@ test('acción: marcar un aviso exige un id válido, no revalida y un fallo no es
   assert.deepEqual(globalThis.fake.revalidated, []);
   globalThis.fake.repo.markAnnouncementSeen = async () => { throw new Error('sin red'); };
   assert.deepEqual(await markAnnouncementSeenAction(SPACE_UUID), { ok: false });
+});
+
+// ------------------------------------------- Compromisos y Nosotros
+
+const sql = (name) => readFileSync(new URL(`../../supabase/migrations/${name}`, import.meta.url), 'utf8');
+const UUID = '5b1c2f0e-1111-4111-8111-111111111111';
+
+test('compromisos: qué espera algo de mí y cómo se avisa', () => {
+  const c = (proposedBy, changeRequest = null, signedAt = null) => ({ proposedBy, changeRequest, signedAt });
+  const list = [c('ana'), c('ana', 'mejor a las 9'), c('yo'), c('yo', 'mejor a las 9'), c('ana', null, '2026-12-01T00:00:00Z'), c(null, null, '2026-12-01T00:00:00Z')];
+  assert.deepEqual(pendingFor(list, 'yo'), { toSign: 1, toReview: 1 });
+  assert.equal(pendingNotice({ toSign: 0, toReview: 0 }), null);
+  assert.equal(pendingNotice({ toSign: 1, toReview: 0 }), 'Hay un compromiso esperando tu firma.');
+  assert.equal(pendingNotice({ toSign: 3, toReview: 2 }), 'Hay 3 compromisos esperando tu firma. Te pidieron cambios en 2 compromisos.');
+  assert.equal(pendingNotice({ toSign: 0, toReview: 1 }), 'Te pidieron un cambio en un compromiso.');
+});
+
+test('compromisos: las medidas y las claves de la ficha son las mismas de la base', () => {
+  const commitments = sql('20261224000000_compromisos.sql');
+  for (const [column, max] of [['title', COMMITMENT_TITLE_MAX], ['detail', COMMITMENT_DETAIL_MAX], ['change_request', COMMITMENT_CHANGE_MAX]]) {
+    assert.match(commitments, new RegExp(`char_length\\(${column}\\) between 1 and ${max}\\b`), column);
+  }
+  const cards = sql('20261224000001_nosotros.sql');
+  const [short, long] = [...cards.matchAll(/e\.key = any \(array\[([\s\S]*?)\]\)/g)].map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((k) => k[1]).sort());
+  const fields = CARD_GROUPS.flatMap((g) => g.fields);
+  assert.deepEqual(short, fields.filter((f) => !f.long && !f.date).map((f) => f.key).sort());
+  assert.deepEqual(long, fields.filter((f) => f.long).map((f) => f.key).sort());
+  assert.equal(new Set(fields.map((f) => f.key)).size, fields.length);
+  for (const piece of [`> ${CARD_SHORT_MAX} or`, `> ${CARD_LONG_MAX} or`, `jsonb_array_length(p_extras) > ${CARD_EXTRAS_MAX} `, `(e ->> 'label') > ${CARD_EXTRA_LABEL_MAX} `, `(e ->> 'value') > ${CARD_EXTRA_VALUE_MAX} `]) {
+    assert.ok(cards.includes(piece), piece);
+  }
+});
+
+test('compromisos: validación del texto, contando puntos de código', () => {
+  assert.deepEqual(commitmentSchema.parse({ spaceId: UUID, title: '  Hablar\ncon calma ', detail: '  ' }), { spaceId: UUID, title: 'Hablar con calma', detail: null });
+  assert.equal(commitmentSchema.parse({ spaceId: UUID, title: '💛'.repeat(80) }).title, '💛'.repeat(80));
+  for (const bad of [{ title: '   ' }, { title: 'x'.repeat(81) }, { title: 'ok', detail: 'x'.repeat(1001) }]) {
+    assert.equal(commitmentSchema.safeParse({ spaceId: UUID, ...bad }).success, false, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal(commitmentChangeSchema.safeParse({ id: UUID, revision: 1, message: ' ' }).success, false);
+  assert.equal(commitmentChangeSchema.safeParse({ id: UUID, revision: 1, message: 'x'.repeat(281) }).success, false);
+  for (const revision of [0, -1, 1.5, '1', undefined]) assert.equal(commitmentSignSchema.safeParse({ id: UUID, revision }).success, false, String(revision));
+});
+
+test('nosotros: solo claves conocidas, con medida; la fecha y lo inventado se revisan', () => {
+  const parse = (input) => profileCardSchema.safeParse({ spaceId: UUID, ...input });
+  assert.deepEqual(parse({ fields: { food: '  Arroz\ncon coco ', goal: 'Una\nDos', color: '  ', birthday: '1995-03-14' } }).data,
+    { spaceId: UUID, fields: { food: 'Arroz con coco', goal: 'Una\nDos', color: '', birthday: '1995-03-14' }, extras: null, extrasBase: null });
+  assert.deepEqual(parse({ extras: [], extrasBase: [{ label: ' Mi equipo ', value: 'El Once' }] }).data.extrasBase, [{ label: 'Mi equipo', value: 'El Once' }]);
+  assert.equal(parse({ fields: { food: '💛'.repeat(80), goal: 'x'.repeat(300) } }).success, true);
+  for (const fields of [{ password: 'x' }, { food: 'x'.repeat(81) }, { goal: 'x'.repeat(301) }, { birthday: '2999-01-01' }, { birthday: '1899-12-31' }, { birthday: '14/03/1995' }, { birthday: '1995-02-30' }, { food: 5 }]) {
+    assert.equal(parse({ fields }).success, false, JSON.stringify(fields).slice(0, 40));
+  }
+  assert.deepEqual(parse({ extras: [{ label: ' Mi equipo ', value: ' El Once ' }, { label: ' ', value: '' }] }).data.extras, [{ label: 'Mi equipo', value: 'El Once' }]);
+  assert.deepEqual(parse({ extras: [] }).data.extras, []);
+  for (const extras of [[{ label: 'a', value: '' }], [{ label: '', value: 'b' }], [{ label: 'x'.repeat(41), value: 'v' }], [{ label: 'n', value: 'x'.repeat(201) }], Array.from({ length: 11 }, (_, i) => ({ label: `n${i}`, value: 'v' }))]) {
+    assert.equal(parse({ extras }).success, false, JSON.stringify(extras).slice(0, 40));
+  }
+});
+
+const commitmentRow = (id, space, extra = {}) => ({ id, space_id: space, proposed_by: ME, signed_by: null, title: 'T', detail: null, change_request: null, revision: 1, request_revision: 0, signed_at: null, proposer_name: null, signer_name: null, created_at: '2026-12-20T00:00:00Z', ...extra });
+
+test('repo: los compromisos se escriben solo con las funciones de la base y dentro del espacio activo', async () => {
+  const client = world();
+  client.tables.commitments = [commitmentRow('aqui', B), commitmentRow('alla', A)];
+  const repo = await SupabaseRepo.create();
+  await repo.proposeCommitment({ spaceId: B, title: 'T', detail: null });
+  await repo.editCommitment({ id: 'aqui', revision: 2, requestRevision: 1, title: 'U', detail: 'd' });
+  await repo.requestCommitmentChange('aqui', 2, 'otra hora');
+  await repo.signCommitment('aqui', 2);
+  await repo.withdrawCommitment('aqui');
+  assert.deepEqual(client.log.filter((q) => q.op === 'rpc').map((q) => [q.table, q.payload]), [
+    ['rpc:propose_commitment', { p_space: B, p_title: 'T', p_detail: null }],
+    ['rpc:edit_commitment', { p_id: 'aqui', p_revision: 2, p_request_revision: 1, p_title: 'U', p_detail: 'd' }],
+    ['rpc:request_commitment_change', { p_id: 'aqui', p_revision: 2, p_message: 'otra hora' }],
+    ['rpc:sign_commitment', { p_id: 'aqui', p_revision: 2 }],
+    ['rpc:withdraw_commitment', { p_id: 'aqui' }],
+  ]);
+  assert.deepEqual(writes(client), [], 'nunca se escribe la tabla directo');
+
+  const before = client.log.length;
+  for (const op of [
+    () => repo.editCommitment({ id: 'alla', revision: 1, requestRevision: 0, title: 'U', detail: null }),
+    () => repo.signCommitment('alla', 1),
+    () => repo.requestCommitmentChange('alla', 1, 'x'),
+    () => repo.withdrawCommitment('alla'),
+  ]) await assert.rejects(op(), (e) => e.userMessage === 'Ese compromiso ya no existe.');
+  await assert.rejects(repo.proposeCommitment({ spaceId: A, title: 'T', detail: null }), (e) => e.userMessage === STALE_SPACE);
+  await assert.rejects(repo.saveProfileCard({ spaceId: A, fields: {}, extras: null, extrasBase: null }), (e) => e.userMessage === STALE_SPACE);
+  assert.deepEqual(client.log.slice(before).filter((q) => q.op === 'rpc'), []);
+});
+
+test('repo: en pausa no se llama ninguna función de compromisos ni de la ficha', async () => {
+  const client = world({ pauses: [{ space_id: B, user_id: 'bea' }] });
+  client.tables.commitments = [commitmentRow('aqui', B)];
+  const repo = await SupabaseRepo.create();
+  for (const op of [
+    () => repo.proposeCommitment({ spaceId: B, title: 'T', detail: null }),
+    () => repo.signCommitment('aqui', 1),
+    () => repo.withdrawCommitment('aqui'),
+    () => repo.saveProfileCard({ spaceId: B, fields: { food: 'x' }, extras: null, extrasBase: null }),
+  ]) await assert.rejects(op(), (e) => e.userMessage === PAUSED_SPACE);
+  assert.deepEqual(client.log.filter((q) => q.op === 'rpc'), []);
+});
+
+test('repo: compromisos y fichas se leen del espacio activo; la ficha se guarda con su función', async () => {
+  const client = world();
+  client.tables.commitments = [commitmentRow('aqui', B, { proposed_by: 'bea' }), commitmentRow('alla', A, { proposed_by: 'ana' }), commitmentRow('sellado', B, { signed_at: 'x', signed_by: ME })];
+  client.tables.profile_cards = [{ space_id: B, user_id: 'bea', birthday: null, fields: { food: 'Sopa' }, extras: [] }, { space_id: A, user_id: 'ana', birthday: null, fields: {}, extras: [] }];
+  const repo = await SupabaseRepo.create();
+  assert.deepEqual((await repo.listCommitments()).map((c) => c.id), ['aqui', 'sellado']);
+  assert.deepEqual(await repo.pendingCommitments(), { toSign: 1, toReview: 0 });
+  assert.deepEqual(await repo.listProfileCards(), [{ userId: 'bea', birthday: null, fields: { food: 'Sopa' }, extras: [] }]);
+  await repo.saveProfileCard({ spaceId: B, fields: { food: 'x' }, extras: null, extrasBase: null });
+  assert.deepEqual(client.log.at(-1).payload, { p_space: B, p_fields: { food: 'x' }, p_extras: null, p_extras_base: null });
+});
+
+test('repo: el aviso de Inicio no tumba la pantalla si la tabla falla', async () => {
+  const client = world();
+  const from = client.from;
+  const chain = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? (res) => res({ data: null, error: { code: 'PGRST205' } }) : () => chain) });
+  client.from = (table) => (table === 'commitments' ? chain : from(table));
+  assert.deepEqual(await (await SupabaseRepo.create()).pendingCommitments(), { toSign: 0, toReview: 0 });
+});
+
+// ---- La vista previa aplica las mismas reglas que la base.
+
+const previewAs = async (who) => {
+  globalThis.fake = { client: null, cookie: undefined, jar: { noticas_preview_user: who }, pushes: [], sent: [] };
+  return PreviewRepo.create();
+};
+const said = (text) => (e) => text.test(e.userMessage);
+
+test('vista previa: un compromiso se propone, se cambia, se firma la versión leída y queda sellado', async () => {
+  resetPreview('empty');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const { id } = await ivan.proposeCommitment({ spaceId, title: 'Hablar', detail: null });
+  await assert.rejects(ivan.signCommitment(id, 1), said(/son de la otra persona/));
+
+  const laura = await previewAs('laura');
+  const edit = (repo, title, revision = 1, requestRevision = 0) => repo.editCommitment({ id, revision, requestRevision, title, detail: null });
+  await assert.rejects(edit(laura, 'Mío'), said(/Solo quien lo propuso/));
+  await assert.rejects(laura.withdrawCommitment(id), said(/Solo quien lo propuso/));
+  await laura.requestCommitmentChange(id, 1, 'Antes de dormir');
+  assert.deepEqual(await laura.pendingCommitments(), { toSign: 0, toReview: 0 });
+
+  await previewAs('ivan');
+  assert.deepEqual(await ivan.pendingCommitments(), { toSign: 0, toReview: 1 });
+  await assert.rejects(edit(ivan, 'Sin haber leído el pedido'), said(/Te pidieron un cambio/));
+  assert.equal((await ivan.listCommitments())[0].changeRequest, 'Antes de dormir');
+  await edit(ivan, 'Hablar antes de dormir', 1, 1);
+  await assert.rejects(edit(ivan, 'Sobre un texto viejo', 1, 1), said(/El texto cambió/));
+
+  await previewAs('laura');
+  assert.equal((await laura.listCommitments())[0].changeRequest, null);
+  await assert.rejects(laura.signCommitment(id, 1), said(/El texto cambió/));
+  await laura.signCommitment(id, 2);
+  await laura.signCommitment(id, 2);
+  const [sealed] = await laura.listCommitments();
+  assert.deepEqual([sealed.proposerName, sealed.signerName], ['Iván', 'Laura']);
+  assert.ok(sealed.signedAt);
+
+  for (const who of ['ivan', 'laura']) {
+    const repo = await previewAs(who);
+    for (const op of [
+      () => repo.editCommitment({ id, revision: 2, requestRevision: 1, title: 'x', detail: null }),
+      () => repo.withdrawCommitment(id),
+      () => repo.requestCommitmentChange(id, 2, 'x'),
+    ]) await assert.rejects(op(), said(/ya está firmado/));
+  }
+  const exported = await (await previewAs('ivan')).exportData();
+  assert.equal(exported.commitments.length, 1);
+});
+
+test('vista previa: compromisos y fichas respetan la pausa, la pareja y el espacio', async () => {
+  resetPreview('demo');
+  const laura = await previewAs('laura');
+  const spaceId = (await laura.getViewer()).spaceId;
+  const pending = (await laura.listCommitments()).find((c) => !c.signedAt);
+
+  const sam = await previewAs('extrano');
+  await assert.rejects(sam.listCommitments());
+  await sam.createSpace();
+  assert.deepEqual(await sam.listCommitments(), []);
+  assert.deepEqual(await sam.listProfileCards(), []);
+  await assert.rejects(sam.signCommitment(pending.id, 1), said(/ya no existe/));
+  const own = (await sam.getViewer()).spaceId;
+  await assert.rejects(sam.proposeCommitment({ spaceId: own, title: 'x', detail: null }), said(/la otra persona/));
+  await sam.saveProfileCard({ spaceId: own, fields: { food: 'Pan' }, extras: null, extrasBase: null });
+  assert.equal((await sam.listProfileCards()).length, 1);
+
+  await previewAs('laura');
+  await laura.pauseSpace(spaceId);
+  for (const op of [
+    () => laura.proposeCommitment({ spaceId, title: 'x', detail: null }),
+    () => laura.withdrawCommitment(pending.id),
+    () => laura.saveProfileCard({ spaceId, fields: { food: 'x' }, extras: null, extrasBase: null }),
+  ]) await assert.rejects(op(), (e) => e.userMessage === PAUSED_SPACE);
+  assert.ok((await laura.listCommitments()).length);
+});
+
+test('vista previa: cada quien escribe solo su ficha; guardar una parte no pisa el resto', async () => {
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const other = async () => (await ivan.listProfileCards()).find((c) => c.userId === PREVIEW_USERS.laura.id);
+  const before = await other();
+  await ivan.saveProfileCard({ spaceId, fields: { food: '', fruit: 'Lulo', birthday: '1994-07-02' }, extras: null, extrasBase: null });
+  const mine = (await ivan.listProfileCards()).find((c) => c.userId === PREVIEW_USERS.ivan.id);
+  assert.deepEqual(mine.fields, { color: 'Azul', fruit: 'Lulo' });
+  assert.equal(mine.birthday, '1994-07-02');
+  assert.deepEqual(await other(), before);
+  assert.deepEqual((await ivan.exportData()).profile_cards.map((c) => c.userId), [PREVIEW_USERS.ivan.id]);
+});
+
+test('nosotros: lo inventado se junta con lo que se cambió desde otro lado', async () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((label) => ({ label, value: label }));
+  const b2 = { label: 'b', value: 'nuevo' };
+  // Se agregó `c` en otro teléfono mientras este formulario tenía [a, b].
+  assert.deepEqual(mergeExtras([a, b, c], [a, b], [a, b, d]), [a, b, d, c]);
+  // Quitar aquí quita; lo quitado en otro lado y sin tocar aquí no vuelve.
+  assert.deepEqual(mergeExtras([a, b, c], [a, b], [b]), [b, c]);
+  assert.deepEqual(mergeExtras([a], [a, b], [a, b]), [a]);
+  // Lo cambiado en otro lado se respeta; lo cambiado aquí, también.
+  assert.deepEqual(mergeExtras([a, b2], [a, b], [a, b]), [a, b2]);
+  assert.deepEqual(mergeExtras([a, b], [a, b], [a, b2]), [a, b2]);
+  // Sin saber qué se había visto, no se quita nada.
+  assert.deepEqual(mergeExtras([a], [], [d]), [d, a]);
+
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const save = (extras, extrasBase) => ivan.saveProfileCard({ spaceId, fields: {}, extras, extrasBase });
+  const mine = async () => (await ivan.listProfileCards()).find((card) => card.userId === PREVIEW_USERS.ivan.id).extras;
+  await save([a], []);
+  await save([b], []);
+  assert.deepEqual(await mine(), [b, a]);
+  const eight = Array.from({ length: 8 }, (_, i) => ({ label: `n${i}`, value: 'v' }));
+  await save([b, a, ...eight], [b, a]);
+  await assert.rejects(save([b, a, c], [b, a]), said(/más de 10/));
+  assert.equal((await mine()).length, 10);
+});
+
+// ---- Acciones
+
+function usActions(overrides = {}) {
+  const calls = [];
+  const record = (name) => async (...args) => { calls.push([name, ...args]); return { id: 'nueva' }; };
+  const repo = Object.fromEntries(['proposeCommitment', 'editCommitment', 'withdrawCommitment', 'requestCommitmentChange', 'signCommitment', 'saveProfileCard'].map((n) => [n, record(n)]));
+  globalThis.fake = { client: null, cookie: B, pushes: [], sent: [], revalidated: [], requestHeaders: { 'x-forwarded-for': '203.0.113.90' }, repo: { ...repo, ...overrides } };
+  return calls;
+}
+
+test('acción: compromisos y ficha validan antes de tocar el repositorio', async () => {
+  const calls = usActions();
+  assert.equal((await proposeCommitmentAction({ spaceId: UUID, title: '' })).ok, false);
+  assert.equal((await editCommitmentAction({ id: 'x', title: 't' })).ok, false);
+  assert.equal((await editCommitmentAction({ id: UUID, title: 't' })).ok, false, 'sin lo que se vio no se edita');
+  assert.equal((await withdrawCommitmentAction('x')).ok, false);
+  assert.equal((await requestCommitmentChangeAction({ id: UUID, revision: 1, message: '' })).ok, false);
+  assert.equal((await signCommitmentAction({ id: UUID })).ok, false, 'sin versión no se firma');
+  assert.equal((await saveProfileCardAction({ spaceId: UUID, fields: { clave: 'x' } })).ok, false);
+  assert.equal((await saveProfileCardAction(null)).ok, false);
+  assert.deepEqual(calls, []);
+
+  assert.deepEqual(await signCommitmentAction({ id: UUID, revision: 3, signedAt: '2000-01-01', signedBy: 'otra' }), { ok: true });
+  assert.deepEqual(calls, [['signCommitment', UUID, 3]], 'de la firma solo viajan el id y la versión leída');
+  assert.deepEqual(await proposeCommitmentAction({ spaceId: UUID, title: ' Hola ' }), { ok: true, id: 'nueva' });
+});
+
+test('acción: si firmar falla por un texto cambiado, la pantalla se repinta con el nuevo', async () => {
+  const { RepoError } = await import('../../lib/data/repo.ts');
+  usActions({ signCommitment: async () => { throw new RepoError('stale', 'El texto cambió mientras lo leías.'); } });
+  assert.deepEqual(await signCommitmentAction({ id: UUID, revision: 1 }), { ok: false, error: 'El texto cambió mientras lo leías.' });
+  assert.equal(globalThis.fake.revalidated.length, 1);
 });

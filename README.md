@@ -6,6 +6,8 @@ Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, 
 
 Además tienen **Nuestra playlist**: las canciones de YouTube y Spotify que se dedican entre ustedes (con un mensaje de hasta 140 caracteres) y las que llegan en las noticas, juntas y de la más nueva a la más vieja, con reproductor al tocar. La canción de una notica recibida aparece cuando se abre esa notica, nunca antes.
 
+Y dos rincones sobre ustedes: **Compromisos**, acuerdos que una persona propone y la otra firma (una vez firmados no se pueden editar ni borrar desde la app), y **Nosotros**, una ficha por persona con sus gustos, tallas, fechas y lo que quiera contar, para no tener que adivinar.
+
 Lo recibido llega cerrado la primera vez (la carta con sello de lacre, lo demás doblado o en su sobre) y se abre con un toque, con el efecto que haya elegido quien lo escribió (confeti, escarcha, pétalos o ninguno). Las sorpresas programadas muestran una cuenta regresiva y, si se tocan antes de tiempo, explican quién las dejó y cuándo se abren.
 
 > No todo lo bonito necesita ser una gran declaración. A veces basta una notica.
@@ -15,11 +17,12 @@ Lo recibido llega cerrado la primera vez (la carta con sello de lacre, lo demás
 | Parte | Estado |
 | --- | --- |
 | Interfaz completa (Next.js 16, React 19, Tailwind 4, Motion) | Hecha y revisada en navegador real a 5 tamaños |
-| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (114 pruebas en `supabase/tests/`) |
+| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (151 pruebas en `supabase/tests/`) |
 | Registro con Google, varios espacios por persona e invitaciones | Probado en la base y en vista previa; falta comprobarlo contra Supabase real |
 | Pruebas Playwright | En Chromium, **en modo vista previa** |
 | Fase 2: papelería, firma, vales, ambientes, sensaciones | Hecha y revisada en capturas antes/después |
 | Nuestra playlist (dedicar canciones y juntar las de las noticas) | Probada en PostgreSQL real, con pruebas unitarias y en vista previa; falta Supabase real y iPhone |
+| Compromisos y Nosotros | Probados en PostgreSQL real, con pruebas unitarias y en vista previa; falta Supabase real y iPhone |
 | Conexión real a Supabase (Auth, Realtime, Storage, Push) | Entrada con Google comprobada; Realtime, Storage y Push sin verificar a fondo |
 | WebKit / Safari | No probado: el navegador no se pudo instalar en este entorno |
 

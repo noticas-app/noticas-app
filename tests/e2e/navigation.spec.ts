@@ -6,6 +6,8 @@ import { noHorizontalOverflow, openCorners as openSheet, resetData, signIn } fro
 // inferior; en el escritorio, la columna lateral. Corre en los dos proyectos.
 
 const CORNERS = [
+  { label: "Compromisos", href: "/compromisos", heading: "Compromisos" },
+  { label: "Nosotros", href: "/nosotros", heading: "Nosotros" },
   { label: "Nuestra playlist", href: "/playlist", heading: "Nuestra playlist" },
   { label: "Vales de cariño", href: "/vales", heading: "Vales de cariño" },
   { label: "Cajita de planes", href: "/planes", heading: "Cajita de planes" },
@@ -78,6 +80,19 @@ test.describe("móvil: hoja de Rincones", () => {
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
   });
+
+  // iPhone SE (375×667) y el teléfono más pequeño que aún se ve (320×568).
+  for (const size of [{ width: 375, height: 667 }, { width: 320, height: 568 }]) {
+    test(`en ${size.width}×${size.height} las siete entradas caben sin desplazar la hoja`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await signIn(page, "ivan");
+      await openSheet(page);
+      await expect(sheet(page).getByRole("link")).toHaveCount(CORNERS.length);
+      for (const c of CORNERS) await expect(choice(page, c.label)).toBeInViewport({ ratio: 1 });
+      expect(await sheet(page).evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+      await noHorizontalOverflow(page);
+    });
+  }
 
   for (const c of CORNERS) {
     test(`desde la hoja se llega a ${c.label} y la hoja se cierra`, async ({ page }) => {
@@ -189,7 +204,7 @@ test.describe("móvil: hoja de Rincones", () => {
   test("Rincones queda marcado en sus páginas, y en la hoja solo la actual", async ({ page }) => {
     await signIn(page, "ivan");
     const bar = page.getByTestId("bottom-nav");
-    for (const [path, label] of [["/playlist", "Nuestra playlist"], ["/vales", "Vales de cariño"], ["/planes", "Cajita de planes"], ["/recuerdos", "Recuerdos"], ["/guardadas", "Guardadas"]] as const) {
+    for (const [path, label] of [["/compromisos", "Compromisos"], ["/nosotros", "Nosotros"], ["/playlist", "Nuestra playlist"], ["/vales", "Vales de cariño"], ["/planes", "Cajita de planes"], ["/recuerdos", "Recuerdos"], ["/guardadas", "Guardadas"]] as const) {
       await page.goto(path);
       await expect(trigger(page)).toHaveAttribute("aria-current", "true");
       await expect(bar.locator("[aria-current]")).toHaveCount(1);

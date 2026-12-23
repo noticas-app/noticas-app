@@ -11,7 +11,7 @@ import { isPushEndpoint } from "@/lib/push-endpoint";
 import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { cleanSignaturePath, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
+import { cleanSignaturePath, commitmentChangeSchema, commitmentEditSchema, commitmentSchema, commitmentSignSchema, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, profileCardSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
 import type { Invitation, UploadFile } from "@/lib/types";
 
@@ -148,6 +148,60 @@ export async function dedicateSongAction(input: unknown): Promise<ActionResult<{
 
 export async function deleteDedicationAction(id: string) {
   return run(async () => { await (await getRepo()).deleteDedication(uuid.parse(id)); return {}; });
+}
+
+// ------------------------------------------------------- Compromisos
+
+/**
+ * Escribir sobre un compromiso puede fallar porque la otra persona lo cambió,
+ * lo firmó o lo retiró: entonces también se repinta, para que se vea lo actual.
+ */
+async function onCommitment(fn: () => Promise<object>, fallback: string): Promise<ActionResult> {
+  const result = await run(fn, fallback);
+  if (!result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+export async function proposeCommitmentAction(input: unknown): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const parsed = commitmentSchema.parse(input);
+    if (!rateLimit(await clientKey("compromiso"), 30, 60 * 60 * 1000)) throw new RepoError("rate", "Demasiados compromisos seguidos. Intenta en un rato.");
+    return (await getRepo()).proposeCommitment(parsed);
+  }, "No pudimos guardar el compromiso. Inténtalo nuevamente.");
+}
+
+export async function editCommitmentAction(input: unknown) {
+  return onCommitment(async () => { await (await getRepo()).editCommitment(commitmentEditSchema.parse(input)); return {}; },
+    "No pudimos guardar los cambios. Inténtalo nuevamente.");
+}
+
+export async function withdrawCommitmentAction(id: string) {
+  return onCommitment(async () => { await (await getRepo()).withdrawCommitment(uuid.parse(id)); return {}; }, GENERIC);
+}
+
+export async function requestCommitmentChangeAction(input: unknown) {
+  return onCommitment(async () => {
+    const { id, revision, message } = commitmentChangeSchema.parse(input);
+    await (await getRepo()).requestCommitmentChange(id, revision, message);
+    return {};
+  }, "No pudimos enviar el mensaje. Inténtalo nuevamente.");
+}
+
+/** `revision` es la versión que quien firma tenía a la vista: si cambió, no se firma. */
+export async function signCommitmentAction(input: unknown) {
+  return onCommitment(async () => {
+    const { id, revision } = commitmentSignSchema.parse(input);
+    await (await getRepo()).signCommitment(id, revision);
+    return {};
+  }, "No pudimos firmar. Inténtalo nuevamente.");
+}
+
+// ---------------------------------------------------------- Nosotros
+
+/** Guarda una parte de la ficha propia. */
+export async function saveProfileCardAction(input: unknown) {
+  return run(async () => { await (await getRepo()).saveProfileCard(profileCardSchema.parse(input)); return {}; },
+    "No pudimos guardar. Lo que escribiste sigue aquí, inténtalo nuevamente.");
 }
 
 // ------------------------------------------------------------- Avisos

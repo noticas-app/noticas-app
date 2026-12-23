@@ -6,6 +6,7 @@ import { AccountDeletion } from "@/components/AccountDeletion";
 import { HiddenSpaces } from "@/components/HiddenSpaces";
 import { IconBack } from "@/components/icons";
 import { LogoMark } from "@/components/Logo";
+import { SignOutForm } from "@/components/SignOutForm";
 import { ToastProvider } from "@/components/Toast";
 import { getRepo } from "@/lib/data";
 import { formatLongDate } from "@/lib/time";
@@ -39,11 +40,11 @@ export default async function StartPage({ searchParams }: { searchParams: Promis
             <>
               <HiddenSpaces spaces={account.hidden} />
               <AccountDeletion deletesOn={account.deletesAt ? formatLongDate(account.deletesAt) : null} />
-              <form action={signOutAction} className="self-center">
+              <SignOutForm action={signOutAction} className="self-center">
                 <button className="press min-h-11 rounded-full px-4 text-[0.92rem] text-ink-soft underline underline-offset-4" data-testid="onboarding-sign-out">
                   Salir
                 </button>
-              </form>
+              </SignOutForm>
             </>
           )}
         </div>

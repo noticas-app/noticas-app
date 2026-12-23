@@ -2,6 +2,9 @@ import { z } from "zod";
 import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
 import { extractLink, isMusicUrl, linkProblem } from "./link";
 import { DEDICATION_MESSAGE_MAX, playlistSong } from "./playlist";
+import { CARD_BIRTHDAY_MIN, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX, CARD_FIELDS, cardFieldMax } from "./card";
+import { COMMITMENT_CHANGE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_TITLE_MAX } from "./commitments";
+import { todayInBogota } from "./time";
 
 // Quita caracteres de control (salvo saltos de línea y tabulaciones),
 // normaliza Unicode y recorta. React ya escapa el HTML al renderizar;
@@ -185,3 +188,90 @@ export const dedicationSchema = z.object({
     .optional()
     .transform((v) => v ?? null),
 });
+
+// ------------------------------------------------- Compromisos y Nosotros
+
+/** Se cuentan puntos de código, como char_length en la base: un emoji vale uno. */
+const fits = (value: string, max: number) => Array.from(value).length <= max;
+const oneLine = (value: string) => cleanText(value).replace(/\s*\n\s*/g, " ");
+
+const commitmentTitle = z
+  .string()
+  .transform(oneLine)
+  .pipe(
+    z.string()
+      .min(1, "Ponle un título corto al compromiso.")
+      .refine((v) => fits(v, COMMITMENT_TITLE_MAX), `El título puede tener hasta ${COMMITMENT_TITLE_MAX} caracteres.`),
+  );
+
+const commitmentDetail = z
+  .string()
+  .transform(cleanText)
+  .pipe(z.string().refine((v) => fits(v, COMMITMENT_DETAIL_MAX), `El detalle puede tener hasta ${COMMITMENT_DETAIL_MAX} caracteres.`))
+  .transform((v) => (v.length ? v : null))
+  .nullable()
+  .optional()
+  .transform((v) => v ?? null);
+
+const revision = z.int().positive();
+
+export const commitmentSchema = z.object({ spaceId: z.uuid(), title: commitmentTitle, detail: commitmentDetail });
+export const commitmentEditSchema = z.object({
+  id: z.uuid(), revision, requestRevision: z.int().nonnegative(), title: commitmentTitle, detail: commitmentDetail,
+});
+export const commitmentSignSchema = z.object({ id: z.uuid(), revision });
+export const commitmentChangeSchema = z.object({
+  id: z.uuid(),
+  revision,
+  message: z
+    .string()
+    .transform(cleanText)
+    .pipe(
+      z.string()
+        .min(1, "Cuenta qué cambiarías.")
+        .refine((v) => fits(v, COMMITMENT_CHANGE_MAX), `El mensaje puede tener hasta ${COMMITMENT_CHANGE_MAX} caracteres.`),
+    ),
+});
+
+const cardExtras = z.array(z.object({ label: z.string().max(400), value: z.string().max(1000) })).max(50).nullable().optional();
+const cleanExtras = (list: { label: string; value: string }[]) =>
+  list.map((e) => ({ label: oneLine(e.label), value: cleanText(e.value) })).filter((e) => e.label || e.value);
+
+/**
+ * Una parte de la ficha: solo claves conocidas, cada una con su medida (vacío la
+ * quita), y la lista completa de lo inventado si se editó, junto con la que
+ * había al abrir.
+ */
+export const profileCardSchema = z
+  .object({
+    spaceId: z.uuid(),
+    fields: z.record(z.string(), z.string().max(4000)).default({}),
+    extras: cardExtras,
+    extrasBase: cardExtras,
+  })
+  .transform((input, ctx) => {
+    const fail = (message: string) => { ctx.addIssue({ code: "custom", message }); };
+    const fields: Record<string, string> = {};
+    for (const [key, raw] of Object.entries(input.fields)) {
+      const spec = CARD_FIELDS.get(key);
+      if (!spec) { fail("Ese dato no existe en la ficha."); continue; }
+      const value = spec.long ? cleanText(raw) : oneLine(raw);
+      if (spec.date) {
+        if (value && !(z.iso.date().safeParse(value).success && value >= CARD_BIRTHDAY_MIN && value <= todayInBogota())) {
+          fail("Revisa la fecha de cumpleaños.");
+        }
+      } else if (!fits(value, cardFieldMax(spec))) {
+        fail(`«${spec.label}» puede tener hasta ${cardFieldMax(spec)} caracteres.`);
+      }
+      fields[key] = value;
+    }
+    let extras: { label: string; value: string }[] | null = null;
+    if (input.extras) {
+      extras = cleanExtras(input.extras);
+      if (extras.some((e) => !e.label || !e.value)) fail("Completa el nombre y la respuesta de cada dato tuyo.");
+      if (extras.length > CARD_EXTRAS_MAX) fail(`Puedes agregar hasta ${CARD_EXTRAS_MAX} datos tuyos.`);
+      if (extras.some((e) => !fits(e.label, CARD_EXTRA_LABEL_MAX))) fail(`El nombre puede tener hasta ${CARD_EXTRA_LABEL_MAX} caracteres.`);
+      if (extras.some((e) => !fits(e.value, CARD_EXTRA_VALUE_MAX))) fail(`La respuesta puede tener hasta ${CARD_EXTRA_VALUE_MAX} caracteres.`);
+    }
+    return { spaceId: input.spaceId, fields, extras, extrasBase: input.extrasBase ? cleanExtras(input.extrasBase) : null };
+  });

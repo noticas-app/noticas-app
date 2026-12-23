@@ -82,7 +82,7 @@ test("una cuenta nueva crea su espacio y comparte la invitación", async ({ page
   // También se puede invitar desde Inicio; la anterior queda anulada.
   await page.getByTestId("create-invitation").click();
   await expect(page.getByTestId("invite-code")).not.toHaveText(code);
-  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/planes", "/vales", "/playlist", "/perfil"]) {
+  for (const path of ["/inicio", "/noticas", "/noticas?ver=enviadas", "/noticas?ver=sobres", "/guardadas", "/escribir", "/recuerdos", "/planes", "/vales", "/playlist", "/compromisos", "/nosotros", "/nosotros?ver=mia", "/perfil"]) {
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
     await expect(page.getByRole("main")).toBeVisible();
@@ -338,4 +338,44 @@ test("una pestaña que quedó en otro espacio no envía a la persona equivocada"
   // El borrador local es de cada espacio.
   await other.goto("/escribir");
   await expect(other.getByTestId("note-content")).toHaveValue("");
+});
+
+test("lo escrito para un compromiso de un espacio no acaba en otro", async ({ browser }) => {
+  const { laura, sam } = await lauraWithTwoSpaces(browser);
+  const open = async (page: Page, button: string, form: string) => {
+    await expect(async () => {
+      await page.getByTestId(button).click({ timeout: 1000 });
+      await expect(page.getByTestId(form)).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 15_000 });
+  };
+  await sam.goto("/compromisos");
+  await open(sam, "commitment-new", "commitment-form");
+  await sam.getByTestId("commitment-title").fill("Propuesta de Sam");
+  await sam.getByTestId("commitment-save").click();
+  await expect(sam.getByTestId("pending-commitment")).toHaveCount(1);
+
+  await laura.goto("/compromisos");
+  await open(laura, "commitment-new", "commitment-form");
+  await laura.getByTestId("commitment-title").fill("Solo entre Sam y yo");
+
+  // En otra pestaña pasa al espacio con Iván: desde aquí ya no se puede guardar.
+  const other = await laura.context().newPage();
+  await other.goto("/inicio");
+  await switchTo(other, "Iván");
+  await laura.getByTestId("commitment-save").click();
+  await expect(laura.getByTestId("commitment-error")).toContainText("Cambiaste de espacio");
+  await expect(laura.getByTestId("commitment-title")).toHaveValue("Solo entre Sam y yo");
+
+  // Otra acción que falla repinta esta misma pantalla con el otro espacio: el formulario no viaja.
+  await laura.getByTestId("commitment-sign").click();
+  await laura.getByTestId("sign-confirm-yes").click();
+  await expect(laura.getByTestId("sealed-commitment")).toHaveCount(1);
+  await expect(laura.getByTestId("commitment-form")).toHaveCount(0);
+  await expect(laura.getByText("Solo entre Sam y yo")).toHaveCount(0);
+  // Sigue guardado para su espacio.
+  await switchTo(other, "Sam");
+  await laura.goto("/compromisos");
+  await expect(laura.getByTestId("commitment-title")).toHaveValue("Solo entre Sam y yo");
+  await laura.context().close();
+  await sam.context().close();
 });

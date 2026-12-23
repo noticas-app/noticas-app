@@ -1,6 +1,7 @@
 import type {
   Account, Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch,
 } from "../types";
 
 /**
@@ -97,6 +98,25 @@ export interface Repo {
   createDedication(input: DedicationInput): Promise<{ id: string }>;
   /** Solo quien la dedicó. Las canciones que vienen de una notica no se quitan: se borra la notica. */
   deleteDedication(id: string): Promise<void>;
+
+  /** Los compromisos del espacio activo, del más nuevo al más viejo. */
+  listCommitments(): Promise<Commitment[]>;
+  /** Para el aviso de Inicio. Nunca lanza por no poder cargarlo. */
+  pendingCommitments(): Promise<PendingCommitments>;
+  proposeCommitment(input: CommitmentInput): Promise<{ id: string }>;
+  /** Solo quien lo propuso y mientras está pendiente. */
+  editCommitment(input: CommitmentEdit): Promise<void>;
+  withdrawCommitment(id: string): Promise<void>;
+  /** Solo la otra persona, sobre la versión que leyó. */
+  requestCommitmentChange(id: string, revision: number, message: string): Promise<void>;
+  /** Solo la otra persona, sobre la versión que leyó. Lo sella para siempre. */
+  signCommitment(id: string, revision: number): Promise<void>;
+
+  /** Las fichas («Nosotros») de las personas del espacio activo. */
+  listProfileCards(): Promise<ProfileCard[]>;
+  /** Guarda una parte de la ficha propia. */
+  saveProfileCard(patch: ProfileCardPatch): Promise<void>;
+
   exportData(): Promise<unknown>;
 
   /** Marca de cambios para la sincronización de la vista previa. */

@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { createSupabaseServerClient } from "../supabase/server";
 import { isClosed, sealUnopened } from "../opening";
 import { announcementFromRow, type AnnouncementRow } from "../announcement";
+import { pendingFor } from "../commitments";
 import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
@@ -12,6 +13,7 @@ import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   Announcement, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  CardExtra, Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch,
 } from "../types";
 
 const SIGNED_URL_TTL = 60 * 10; // 10 minutos
@@ -74,7 +76,7 @@ export class SupabaseRepo implements Repo {
         this.sb.from("space_deletions").select("space_id, requested_by, purge_after"),
         this.sb.from("account_deletions").select("user_id, purge_after"),
         // El aviso pendiente viaja con la sesión (sin otra vuelta). Es un extra: su fallo no rompe nada.
-        this.sb.from("announcements").select("id, title, body, link_path, link_label")
+        this.sb.from("announcements").select("id, title, body, link_path, link_label, confirm_question, closing_title, closing_body")
           .eq("user_id", id).is("seen_at", null).order("created_at", { ascending: false }).limit(1)
           .then((r) => r, (e: unknown) => ({ data: null, error: e as { code?: string } })),
       ]);
@@ -707,6 +709,93 @@ export class SupabaseRepo implements Repo {
       .eq("id", id).eq("space_id", v.spaceId).eq("author_id", v.me.id).select("id");
     if (error) fail(error);
     if (!data?.length) throw new RepoError("not found", "Esa canción no es tuya o ya no existe.");
+  }
+
+  // ------------------------------------------------------------ Compromisos
+  // La tabla es de solo lectura para el cliente: todo se escribe con las
+  // funciones de la base, que mandan sobre pareja, pausa, turno y versión.
+
+  async listCommitments(): Promise<Commitment[]> {
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.from("commitments")
+      .select("id, proposed_by, signed_by, title, detail, change_request, revision, request_revision, signed_at, proposer_name, signer_name, created_at")
+      .eq("space_id", v.spaceId).order("created_at", { ascending: false });
+    if (error) fail(error, "No pudimos cargar los compromisos. Inténtalo nuevamente.");
+    return (data ?? []).map((c) => ({
+      id: c.id, proposedBy: c.proposed_by, signedBy: c.signed_by, title: c.title, detail: c.detail,
+      changeRequest: c.change_request, revision: c.revision, requestRevision: c.request_revision, signedAt: c.signed_at,
+      proposerName: c.proposer_name, signerName: c.signer_name, createdAt: c.created_at,
+    }));
+  }
+
+  async pendingCommitments(): Promise<PendingCommitments> {
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.from("commitments").select("proposed_by, change_request")
+      .eq("space_id", v.spaceId).is("signed_at", null);
+    // Es un aviso: su fallo no puede tumbar Inicio.
+    if (error) console.error("[noticas] commitments notice error", error.code ?? "unknown");
+    return pendingFor((data ?? []).map((c) => ({ proposedBy: c.proposed_by, changeRequest: c.change_request, signedAt: null })), v.me.id);
+  }
+
+  /** La base deja actuar sobre cualquier espacio propio; aquí se exige el activo. */
+  private async requireCommitmentHere(id: string) {
+    const v = this.open(await this.requireViewer());
+    const { data, error } = await this.sb.from("commitments").select("id").eq("id", id).eq("space_id", v.spaceId).maybeSingle();
+    if (error) fail(error);
+    if (!data) throw new RepoError("not found", "Ese compromiso ya no existe.");
+  }
+
+  async proposeCommitment(input: CommitmentInput) {
+    const v = await this.requireSpace(input.spaceId);
+    const { data, error } = await this.sb.rpc("propose_commitment", { p_space: v.spaceId, p_title: input.title, p_detail: input.detail });
+    if (error) fail(error, "No pudimos guardar el compromiso. Inténtalo nuevamente.");
+    return { id: data as string };
+  }
+
+  async editCommitment(input: CommitmentEdit) {
+    await this.requireCommitmentHere(input.id);
+    const { error } = await this.sb.rpc("edit_commitment", {
+      p_id: input.id, p_revision: input.revision, p_request_revision: input.requestRevision, p_title: input.title, p_detail: input.detail,
+    });
+    if (error) fail(error, "No pudimos guardar los cambios. Inténtalo nuevamente.");
+  }
+
+  async withdrawCommitment(id: string) {
+    await this.requireCommitmentHere(id);
+    const { error } = await this.sb.rpc("withdraw_commitment", { p_id: id });
+    if (error) fail(error);
+  }
+
+  async requestCommitmentChange(id: string, revision: number, message: string) {
+    await this.requireCommitmentHere(id);
+    const { error } = await this.sb.rpc("request_commitment_change", { p_id: id, p_revision: revision, p_message: message });
+    if (error) fail(error, "No pudimos enviar el mensaje. Inténtalo nuevamente.");
+  }
+
+  async signCommitment(id: string, revision: number) {
+    await this.requireCommitmentHere(id);
+    const { error } = await this.sb.rpc("sign_commitment", { p_id: id, p_revision: revision });
+    if (error) fail(error, "No pudimos firmar. Inténtalo nuevamente.");
+  }
+
+  // --------------------------------------------------------------- Nosotros
+
+  async listProfileCards(): Promise<ProfileCard[]> {
+    const v = await this.requireViewer();
+    const { data, error } = await this.sb.from("profile_cards").select("user_id, birthday, fields, extras").eq("space_id", v.spaceId);
+    if (error) fail(error, "No pudimos cargar las fichas. Inténtalo nuevamente.");
+    return (data ?? []).map((c) => ({
+      userId: c.user_id, birthday: c.birthday ?? null,
+      fields: (c.fields ?? {}) as Record<string, string>, extras: (c.extras ?? []) as CardExtra[],
+    }));
+  }
+
+  async saveProfileCard(patch: ProfileCardPatch) {
+    const v = await this.requireSpace(patch.spaceId);
+    const { error } = await this.sb.rpc("save_profile_card", {
+      p_space: v.spaceId, p_fields: patch.fields, p_extras: patch.extras, p_extras_base: patch.extrasBase,
+    });
+    if (error) fail(error, "No pudimos guardar. Lo que escribiste sigue aquí, inténtalo nuevamente.");
   }
 
   async exportData() {

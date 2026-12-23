@@ -73,7 +73,13 @@ Solo `transform`, `opacity` y `clip-path`. Nada parte de `scale(0)`. Con `prefer
 
 ## Navegación
 
-Móvil: tira de papel rasgado con cuatro pestañas (Inicio, Noticas, Rincones, Perfil), subrayado a mano para la activa y un post-it con lápiz al centro (fase 2), al alcance del pulgar; se oculta con el teclado abierto. «Rincones» no navega: abre una hoja inferior (`<dialog>` modal) con filas grandes e ilustradas para Nuestra playlist, Vales de cariño (según la preferencia), Cajita de planes, Recuerdos y Guardadas; sube en 260 ms y con menos movimiento aparece de una vez. Queda marcada en `/playlist`, `/vales`, `/planes`, `/recuerdos` y `/guardadas`. Cada rincón es su propia vista: ninguna página amontona los demás al final. Escritorio (≥1024 px): columna lateral tranquila con el botón «Dejar una notica» y esos destinos a la vista bajo «Rincones», sin hoja.
+Móvil: tira de papel rasgado con cuatro pestañas (Inicio, Noticas, Rincones, Perfil), subrayado a mano para la activa y un post-it con lápiz al centro (fase 2), al alcance del pulgar; se oculta con el teclado abierto. «Rincones» no navega: abre una hoja inferior (`<dialog>` modal) con filas grandes e ilustradas para Compromisos, Nosotros, Nuestra playlist, Vales de cariño (según la preferencia), Cajita de planes, Recuerdos y Guardadas; las siete caben sin desplazar en 320 × 568. Sube en 260 ms y con menos movimiento aparece de una vez. Queda marcada en `/compromisos`, `/nosotros`, `/playlist`, `/vales`, `/planes`, `/recuerdos` y `/guardadas`. Cada rincón es su propia vista: ninguna página amontona los demás al final. Escritorio (≥1024 px): columna lateral tranquila con el botón «Dejar una notica» y esos destinos a la vista bajo «Rincones», sin hoja.
+
+## Compromisos y Nosotros
+
+- **Compromisos**: lo pendiente es una tarjeta con sus acciones; lo sellado lleva el sello de lacre, «Rige desde el…» y los dos nombres, y no tiene ningún botón. Firmar se confirma en la misma tarjeta, repitiendo el título y diciendo que no se podrá editar ni borrar.
+- **Nosotros**: dos fichas con pestañas («De …» y «La mía»). Los datos van agrupados en hojas de papel; solo se muestra lo que está lleno y la propia se edita por grupos en una hoja inferior.
+- El texto de estas dos secciones usa español neutro con «tú».
 
 ## Microcopy
 

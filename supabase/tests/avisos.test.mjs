@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { actors, freshDatabase, migrationFiles } from './helpers.mjs';
 
 const MIGRATION = '20261221000001_avisos.sql';
+const CONFIRM = '20261224000002_aviso_confirmacion.sql';
 const DENIED = /permission denied/;
 let db; let t;
 
@@ -100,6 +101,49 @@ test('avisos: borrar la cuenta se lleva los suyos y no frena la purga', async ()
   assert.equal((await t.service(`select public.purge_due_account($1) as done`, [a]))[0].done, true);
   assert.equal((await t.admin(`select count(*)::int as n from public.announcements where user_id = $1`, [a]))[0].n, 0);
   assert.ok(await row(kept.id));
+});
+
+test('avisos en dos pasos: textos con tope, y desde la app no se escriben', async () => {
+  const { a } = await t.pair();
+  const full = { confirm_question: 'q'.repeat(200), closing_title: 't'.repeat(80), closing_body: 'b'.repeat(500) };
+  const note = await announce(a, full);
+  for (const [field, value] of Object.entries(full)) {
+    await assert.rejects(announce(a, { [field]: '' }), new RegExp(`announcements_${field}_check`), field);
+    await assert.rejects(announce(a, { [field]: `${value}x` }), new RegExp(`announcements_${field}_check`), field);
+    for (const set of [`${field} = 'x'`, `${field} = null`, `seen_at = now(), ${field} = null`]) {
+      await assert.rejects(affected(a, `update public.announcements set ${set} where id = $1`, [note.id]), DENIED, set);
+    }
+  }
+  const [seen] = await t.call(a, `select confirm_question, closing_title, closing_body from public.announcements where id = $1`, [note.id]);
+  assert.deepEqual(seen, full);
+  assert.equal(await affected(a, `update public.announcements set seen_at = now() where id = $1`, [note.id]), 1);
+});
+
+test('la migración de confirmación solo agrega columnas vacías: filas, permisos y políticas siguen igual', async () => {
+  const fresh = await freshDatabase('noticas_announcements_confirm_test');
+  const files = migrationFiles();
+  const at = files.indexOf(CONFIRM);
+  assert.notEqual(at, -1, 'la migración existe');
+  try {
+    await fresh.apply(files.slice(0, at));
+    const x = actors(fresh.db);
+    const { a } = await x.pair();
+    await x.service(`insert into public.announcements (user_id, title, body, link_path, link_label) values ($1,'Antes','Texto','/playlist','Ver')`, [a]);
+    const snapshot = async () => ({
+      policies: await x.admin(`select tablename, policyname, cmd, qual, with_check from pg_policies where schemaname = 'public' order by 1, 2`),
+      grants: await x.admin(`select table_name, grantee, privilege_type from information_schema.role_table_grants where table_schema = 'public' order by 1, 2, 3`),
+      updatable: await x.admin(`select grantee, column_name from information_schema.column_privileges where table_name = 'announcements' and privilege_type = 'UPDATE' and grantee in ('anon','authenticated') order by 1, 2`),
+      functions: await x.admin(`select p.proname, pg_get_functiondef(p.oid) as def from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' order by 1, 2`),
+    });
+    const rows = () => x.admin(`select * from public.announcements`);
+    const earlier = { shape: await snapshot(), rows: await rows() };
+    await fresh.apply([CONFIRM]);
+    assert.deepEqual(await snapshot(), earlier.shape);
+    assert.deepEqual(await rows(), earlier.rows.map((r) => ({ ...r, confirm_question: null, closing_title: null, closing_body: null })));
+    assert.deepEqual(earlier.shape.updatable, [{ grantee: 'authenticated', column_name: 'seen_at' }]);
+  } finally {
+    await fresh.db.end();
+  }
 });
 
 test('la migración de avisos es solo aditiva: nada existente cambia', async () => {

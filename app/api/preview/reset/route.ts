@@ -14,6 +14,7 @@ export async function POST(req: Request) {
     legacyLink: params.get("legacyLink") === "1",
     playlist: Number(params.get("playlist")) || 0,
     announcement: notice === "laura" || notice === "ivan" ? notice : undefined,
+    confirm: params.get("confirm") === "1",
   });
   return NextResponse.json({ ok: true, seed });
 }

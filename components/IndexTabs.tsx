@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
  * cada borde se desvanece mientras haya más pestañas por ver de ese lado, y la
  * activa siempre queda a la vista.
  */
-export function IndexTabs({ tabs }: { tabs: { href: string; label: string; active: boolean }[] }) {
+export function IndexTabs({ tabs, label = "Secciones de noticas" }: { tabs: { href: string; label: string; active: boolean }[]; label?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [end, setEnd] = useState(false);
   const [start, setStart] = useState(true);
@@ -26,7 +26,7 @@ export function IndexTabs({ tabs }: { tabs: { href: string; label: string; activ
     return () => { el.removeEventListener("scroll", check); window.removeEventListener("resize", check); };
   }, []);
   return (
-    <nav aria-label="Secciones de noticas" className="-mx-5 sm:mx-0">
+    <nav aria-label={label} className="-mx-5 sm:mx-0">
       <div ref={ref} className="index-tabs overflow-x-auto px-5 sm:px-0" data-end={end} data-start={start}>
         <ul className="flex w-max items-end gap-1 border-b border-ink/15">
           {tabs.map((t) => (

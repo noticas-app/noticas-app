@@ -164,6 +164,41 @@ export function IlluRecord(p: P) {
   );
 }
 
+/** Hoja firmada con su sello de lacre: compromisos. */
+export function IlluPact(p: P) {
+  return (
+    <Svg {...p}>
+      <g transform="rotate(-4 56 50)">
+        <path d="M30 14h54v72H30z" fill="#fffdf7" {...line} />
+        <path d="M40 28c10-2 22-1 34-1M40 38c10 1 24 0 34 0M40 48c8-1 16 0 24 0" {...stroke} opacity=".45" />
+        <path d="M38 70c3-6 6-6 7 0s5 4 8-2M62 70c2-5 5-7 7-2s5 3 9-1" {...stroke} />
+        <path d="M37 76h19M61 76h18" {...stroke} opacity=".45" />
+      </g>
+      <circle cx="86" cy="66" r="13" fill="#b97963" {...line} />
+      <circle cx="86" cy="66" r="7" fill="none" stroke="#fffdf7" strokeWidth="1.3" opacity=".75" />
+      <path d="M78 77l-4 15 8-5 5 7 2-16" fill="#e8bfc5" {...line} />
+    </Svg>
+  );
+}
+
+/** Dos fichas, una sobre otra: nosotros. */
+export function IlluTwo(p: P) {
+  return (
+    <Svg {...p}>
+      <g transform="rotate(-9 42 50)">
+        <rect x="16" y="24" width="50" height="62" rx="2" fill="#d5e2cf" {...line} />
+        <circle cx="41" cy="44" r="9" fill="#fffdf7" {...line} />
+        <path d="M28 70c8 1 18 0 26-1M31 78c6 0 12 0 19-1" {...stroke} opacity=".5" />
+      </g>
+      <g transform="rotate(7 78 50)">
+        <rect x="54" y="18" width="50" height="62" rx="2" fill="#f5e6a8" {...line} />
+        <circle cx="79" cy="38" r="9" fill="#fffdf7" {...line} />
+        <path d="M66 64c8 1 18 0 26-1M69 72c6 0 12 0 19-1" {...stroke} opacity=".5" />
+      </g>
+    </Svg>
+  );
+}
+
 /* ------------------------------------------------------------------
    Ambientaciones: una marca pequeña junto al saludo.
    ------------------------------------------------------------------ */

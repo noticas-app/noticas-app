@@ -37,6 +37,9 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 7. `supabase/migrations/20261218000000_efectos.sql`
 8. `supabase/migrations/20261221000000_dedicatorias.sql`
 9. `supabase/migrations/20261221000001_avisos.sql`
+10. `supabase/migrations/20261224000000_compromisos.sql`
+11. `supabase/migrations/20261224000001_nosotros.sql`
+12. `supabase/migrations/20261224000002_aviso_confirmacion.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -51,6 +54,8 @@ En este orden:
 1. ter. Ejecuta `20261218000000_efectos.sql` **antes** de publicar la versión con la primera apertura y los efectos: la app lee y escribe `notes.opening_effect`, así que sin la migración no carga ni guarda noticas. La versión anterior de la app sigue funcionando con la base ya migrada.
 1. quater. Ejecuta `20261221000000_dedicatorias.sql` **antes** de publicar la versión con «Nuestra playlist»: la app llama a `space_playlist()` y escribe en `dedications`, así que sin la migración la página `/playlist` no carga. Es solo aditiva (tabla nueva, índices, políticas y una función; redefine `export_my_data` para incluir las dedicatorias) y no toca ninguna fila existente. La versión anterior de la app sigue funcionando con la base ya migrada.
 1. quinquies. Ejecuta `20261221000001_avisos.sql` para poder mostrar avisos emergentes (ver «Crear un aviso emergente»). Es solo aditiva (una tabla nueva). La app funciona sin ella: simplemente no muestra ningún aviso y deja un error en el registro del servidor.
+1. sexies. Ejecuta `20261224000000_compromisos.sql` y **después** `20261224000001_nosotros.sql` (la segunda depende de la primera), **antes** de publicar la versión con «Compromisos» y «Nosotros»: sin ellas `/compromisos` y `/nosotros` no cargan. Son solo aditivas (dos tablas nuevas y sus funciones; redefinen `export_my_data` sin quitar nada de lo que ya devolvía) y no tocan ninguna fila, tabla ni política existente. La versión anterior de la app sigue funcionando con la base ya migrada. Cada archivo va dentro de `begin; … commit;`: si algo falla a mitad, no queda nada aplicado; pégalo entero.
+1. septies. Ejecuta `20261224000002_aviso_confirmacion.sql` **antes** de publicar la versión con el aviso en dos pasos: la app lee las tres columnas nuevas y sin ellas no muestra ningún aviso (deja un error en el registro del servidor). Es solo aditiva (columnas opcionales en `announcements`) y no cambia los avisos ya creados ni los permisos.
 2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
 3. Publica el código nuevo. `vercel.json` registra la purga diaria.
 4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).
@@ -79,6 +84,24 @@ Si no devuelve ninguna fila, el correo no coincide con ninguna cuenta. La person
 
 - El botón solo aparece si hay ruta **y** texto. La ruta solo admite minúsculas, números, `/` y `-` (nunca otra web).
 - Se muestra el pendiente más nuevo. Al cerrarlo o seguir el enlace queda marcado (`seen_at`).
+
+**Aviso en dos pasos.** Si además lleva una pregunta de confirmación, es obligatorio: no tiene botón de cerrar y no se quita con Escape ni tocando fuera. Se lee el título y el texto → «Aceptar» → la pregunta, con «Sí, acepto» y «Volver a leer» → el cierre, con el botón del enlace. Queda marcado (`seen_at`) al pulsar «Sí, acepto»; si no se puede guardar, lo dice, deja reintentar y ofrece «Cerrar por ahora» (vuelve a salir en otra carga). Los botones están en el código y no llevan género; todo lo demás sale de la base. **Créalo después de publicar el código**: la versión anterior lo mostraría como un aviso normal, que se cierra sin confirmar y queda visto.
+
+```sql
+insert into public.announcements (user_id, title, body, link_path, link_label, confirm_question, closing_title, closing_body)
+select id,
+       '<TÍTULO, hasta 80 caracteres>',
+       E'<PRIMERA LÍNEA>\n<SEGUNDA LÍNEA>',   -- hasta 500 en total
+       '/compromisos',                          -- ruta interna de la app, o null
+       '<TEXTO DEL BOTÓN, hasta 40>',           -- o null si no hay enlace
+       '<PREGUNTA DE CONFIRMACIÓN, hasta 200>', -- null = aviso normal
+       '<TÍTULO DEL CIERRE, hasta 80>',         -- o null: dice «Listo»
+       E'<CIERRE, hasta 500>'                   -- o null
+from auth.users
+where email = '<CORREO DE LA PERSONA>'
+returning id, user_id;
+```
+
 - Para comprobarlo antes, crea uno con tu propio correo. Para volver a mostrarlo: `update public.announcements set seen_at = null where id = '<ID>';`
 - Para retirarlo: `delete from public.announcements where id = '<ID>';`
 

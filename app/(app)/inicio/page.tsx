@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AmbientMark, IlluBox, IlluEnvelope, IlluPencilNote, IlluRecord, IlluTicket } from "@/components/illustrations";
+import { AmbientMark, IlluBox, IlluEnvelope, IlluPact, IlluPencilNote, IlluRecord, IlluTicket, IlluTwo } from "@/components/illustrations";
 import { InvitePanel } from "@/components/InvitePanel";
 import { LinkPending } from "@/components/LinkPending";
 import { Wordmark } from "@/components/Logo";
 import { NoteWall } from "@/components/NoteWall";
 import { NudgeButton } from "@/components/NudgeButton";
 import { NoteCard, SealedCard } from "@/components/paper";
+import { pendingNotice } from "@/lib/commitments";
 import { getRepo } from "@/lib/data";
 import { ambientAt } from "@/lib/sensory";
 import { getSensory } from "@/lib/sensory-server";
 import { greeting } from "@/lib/time";
+import { WaxSeal } from "@/components/WaxSeal";
 
 export const metadata: Metadata = { title: "Inicio" };
 
@@ -25,13 +27,16 @@ export default async function HomePage() {
   const viewer = await repo.getViewer();
   // Sin espacio, el layout redirige; aquí no hay nada que consultar.
   if (!viewer) return null;
-  const [received, sent, sealed, nudge, prefs] = await Promise.all([
+  const [received, sent, sealed, nudge, prefs, waiting] = await Promise.all([
     repo.listReceived({ limit: 40 }),
     repo.listSent({ limit: 20 }),
     repo.listSealed(),
     repo.latestNudge(),
     getSensory(),
+    // Solo cuando se puede responder: con pareja y sin pausa.
+    viewer.partner && !viewer.space.paused ? repo.pendingCommitments() : null,
   ]);
+  const notice = waiting && pendingNotice(waiting);
   const partner = viewer.partner?.displayName ?? "tu persona";
   const ambient = ambientAt();
 
@@ -72,6 +77,14 @@ export default async function HomePage() {
         </div>
         {viewer.partner && !viewer.space.paused && <div><NudgeButton spaceId={viewer.spaceId} partnerName={partner} /></div>}
       </header>
+
+      {notice && (
+        <Link href="/compromisos" className="paper paper-mantequilla lift press mt-7 flex max-w-prose items-center gap-3 p-4" data-testid="commitment-notice">
+          <WaxSeal size={34} />
+          <span className="min-w-0">{notice}</span>
+          <LinkPending />
+        </Link>
+      )}
 
       {!viewer.partner && (
         <section className="paper paper-crema mt-10 flex max-w-prose flex-col gap-4 p-6" data-testid="no-partner">
@@ -138,7 +151,9 @@ export default async function HomePage() {
       {!empty && (
         <nav aria-label="Rinconcitos" className="mt-14">
           <h2 className="mb-4 text-[1.2rem] font-[450]">Rinconcitos</h2>
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <Corner href="/compromisos" label="Compromisos" art={<IlluPact size={52} />} />
+            <Corner href="/nosotros" label="Nosotros" art={<IlluTwo size={52} />} />
             <Corner href="/guardadas" label="Cositas que quiero guardar" art={<IlluBox size={52} />} />
             {hasOpenWhen && <Corner href="/noticas?ver=sobres" label="Sobres «Abre cuando…»" art={<IlluEnvelope size={52} />} />}
             <Corner href="/planes" label="Cajita de planes" art={<IlluPencilNote size={52} />} />

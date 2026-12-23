@@ -6,6 +6,7 @@ import {
   updatePreferencesAction, updateProfileAction,
 } from "@/app/actions";
 import { AccountDeletion } from "@/components/AccountDeletion";
+import { SignOutForm } from "@/components/SignOutForm";
 import { useToast } from "@/components/Toast";
 import type { Preferences } from "@/lib/types";
 
@@ -170,21 +171,15 @@ export function NotificationSettings({ initial, vapidKey, partnerName }: { initi
 }
 
 export function AccountSection({ deletesOn }: { deletesOn: string | null }) {
-  const clearLocal = () => {
-    try {
-      Object.keys(localStorage).filter((k) => k.startsWith("noticas:")).forEach((k) => localStorage.removeItem(k));
-    } catch {}
-  };
-
   return (
     <section aria-labelledby="cuenta" className="flex flex-col gap-4">
       <h2 id="cuenta" className="text-[1.35rem] font-[450]">Tu cuenta y tus datos</h2>
       <p className="-mt-2 text-[0.88rem] text-ink-soft">La descarga incluye solo el espacio que estás viendo. Para guardar otro, cambia de espacio y descárgalo.</p>
       <div className="flex flex-wrap gap-2">
         <a href="/api/export" download className="press inline-flex min-h-11 items-center rounded-full border border-ink/20 px-4 text-[0.95rem]">Descargar mis datos</a>
-        <form action={() => { clearLocal(); return signOutAction(); }}>
+        <SignOutForm action={signOutAction}>
           <button type="submit" className="press min-h-11 rounded-full border border-ink/20 px-4 text-[0.95rem]" data-testid="sign-out">Cerrar sesión</button>
-        </form>
+        </SignOutForm>
       </div>
       <AccountDeletion deletesOn={deletesOn} />
     </section>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { dismissInvitationAction, switchAccountAction, switchSpaceAction } from "@/app/actions";
 import { LogoMark } from "@/components/Logo";
+import { SignOutForm } from "@/components/SignOutForm";
 import { getRepo } from "@/lib/data";
 import { readPendingInvite } from "@/lib/space-cookies";
 import { JoinButton } from "./JoinButton";
@@ -52,9 +53,9 @@ export default async function JoinPage() {
             </form>
           </>
         )}
-        <form action={switchAccountAction} className="border-t border-ink/15 pt-3">
+        <SignOutForm action={switchAccountAction} className="border-t border-ink/15 pt-3">
           <button className={quiet}>Entrar con otra cuenta</button>
-        </form>
+        </SignOutForm>
       </div>
     </main>
   );

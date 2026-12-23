@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef } from "react";
-import { IconArchive, IconClose, IconMemories, IconMusic, IconPin, IconSpark } from "./icons";
-import { IlluBox, IlluCamera, IlluPencilNote, IlluRecord, IlluTicket } from "./illustrations";
+import { IconArchive, IconClose, IconMemories, IconMusic, IconPact, IconPin, IconSpark, IconUs } from "./icons";
+import { IlluBox, IlluCamera, IlluPact, IlluPencilNote, IlluRecord, IlluTicket, IlluTwo } from "./illustrations";
 import { LinkPending } from "./LinkPending";
 
 /** Los rincones de Noticas: la hoja del móvil usa la ilustración y la columna de escritorio, el icono. */
 const CORNERS = [
+  { href: "/compromisos", label: "Compromisos", Art: IlluPact, Icon: IconPact },
+  { href: "/nosotros", label: "Nosotros", Art: IlluTwo, Icon: IconUs },
   { href: "/playlist", label: "Nuestra playlist", Art: IlluRecord, Icon: IconMusic },
   { href: "/vales", label: "Vales de cariño", Art: IlluTicket, Icon: IconSpark },
   { href: "/planes", label: "Cajita de planes", Art: IlluPencilNote, Icon: IconArchive },
@@ -70,7 +72,7 @@ export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pat
             <IconClose size={20} />
           </button>
         </div>
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-0.5">
           {cornersFor(vales).map(({ href, label, Art }) => {
             const current = isCurrentCorner(pathname, href);
             return (
@@ -80,9 +82,9 @@ export function CornersSheet({ id, pathname, vales, onClose }: { id: string; pat
                   // En la misma página la ruta no cambia: se cierra ya.
                   onClick={() => { if (href === pathname) close(); }}
                   aria-current={current ? "page" : undefined}
-                  className={`press flex min-h-16 items-center gap-3 rounded-lg px-2 py-1.5 text-[1.05rem] ${current ? "bg-mantequilla/60" : ""}`}
+                  className={`press flex min-h-13 items-center gap-3 rounded-lg px-2 py-0.5 text-[1.05rem] ${current ? "bg-mantequilla/60" : ""}`}
                 >
-                  <span className="grid w-13 shrink-0 place-items-center"><Art size={48} /></span>
+                  <span className="grid w-13 shrink-0 place-items-center"><Art size={42} /></span>
                   <span>{label}</span>
                   <LinkPending />
                 </Link>

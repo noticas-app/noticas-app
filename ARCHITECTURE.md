@@ -42,6 +42,8 @@ app/
   (app)/recuerdos              el álbum de recuerdos
   (app)/planes                 «Cajita de planes»
   (app)/playlist               «Nuestra playlist»: canciones dedicadas y las de las noticas
+  (app)/compromisos            acuerdos que una persona propone y la otra firma
+  (app)/nosotros               la ficha de cada persona (gustos, tallas, fechas…)
   (app)/perfil                 nombre, lectura, avisos, instalar, exportar, pausar y borrar
   api/export                   descarga de datos personales (JSON)
   api/cron/deliver             avisos de sorpresas (CRON_SECRET)
@@ -79,6 +81,9 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | Funciones `sealed_notes(espacio)` y `export_my_data(espacio)` | Ver sobres sin contenido; exportación respetando RLS. |
 | Tabla `dedications` (espacio, autor, enlace, mensaje de hasta 140) y función `space_playlist(espacio, límite)` | «Nuestra playlist». Las dedicatorias son de las dos personas desde que se guardan; las canciones de noticas no se copian: `space_playlist()` (`security invoker`) junta las dos fuentes en una sola consulta y aplica ahí quién ve qué. |
 
+| Tabla `commitments` y funciones `propose_commitment`, `edit_commitment`, `withdraw_commitment`, `request_commitment_change`, `sign_commitment` | «Compromisos». El cliente solo tiene SELECT; todo cambio pasa por las funciones. |
+| Tabla `profile_cards` y función `save_profile_card` | «Nosotros». Una ficha por (espacio, persona), atada a `space_members` en cascada; cada quien escribe la suya. |
+
 Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatario, contenido obligatorio al enviar, título obligatorio en sobres. Índices para recibidas, enviadas, favoritos, adjuntos y avisos pendientes.
 
 ## Nuestra playlist
@@ -90,7 +95,26 @@ Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatari
 
 La lista se calcula en el servidor y en las dos implementaciones del repositorio con la misma regla: `space_playlist(espacio, límite)` en SQL para Supabase (límite de 1 a 1000) y `lib/playlist.ts` (`notePlaylistEntries`, `playlistRowsFor`) para la vista previa. Los dos repositorios piden el doble de lo que se muestra (`playlistFetchSize`, acotado a 1000) y pasan las filas por `playlistFromRows`, que descarta lo que no se puede incrustar (un canal de YouTube, por ejemplo, pasa el filtro de host de la base pero no es una canción), ordena y recorta a lo pedido; así esos enlaces no se comen el cupo y `more` dice si hay canciones más viejas. Los recortes cuentan puntos de código (como `char_length`/`left`) y el desempate es el mismo en SQL y JavaScript: instante al microsegundo y luego `id`. La interfaz no decide nada de privacidad. Escribir pasa por `dedicateSongAction`/`deleteDedicationAction` (zod en `dedicationSchema`: del texto pegado se queda con el primer enlace, solo YouTube o Spotify, se guarda la dirección canónica) y por la RLS. No hay aviso push ni Realtime para las dedicatorias (pendiente).
 
-**Cómo se llega:** desde cualquier pantalla, con la pestaña «Rincones» de la barra inferior, que abre una hoja (`components/CornersSheet.tsx`) con la playlist, los vales (si están encendidos en Perfil), la cajita de planes, Recuerdos y Guardadas. En escritorio esos destinos van directos en la columna lateral. Cada uno tiene su propia vista (la cajita de planes en `/planes`; Recuerdos es solo el álbum) y los «rinconcitos» de Inicio siguen ahí.
+**Cómo se llega:** desde cualquier pantalla, con la pestaña «Rincones» de la barra inferior, que abre una hoja (`components/CornersSheet.tsx`) con Compromisos, Nosotros, la playlist, los vales (si están encendidos en Perfil), la cajita de planes, Recuerdos y Guardadas. En escritorio esos destinos van directos en la columna lateral. Cada uno tiene su propia vista (la cajita de planes en `/planes`; Recuerdos es solo el álbum) y los «rinconcitos» de Inicio siguen ahí.
+
+## Compromisos
+
+Un acuerdo tiene dos estados: **pendiente** (`signed_at` nulo) y **sellado**.
+
+1. Cualquiera de las dos personas propone (título de hasta 80, detalle opcional de hasta 1000). Hace falta pareja. Límites: 30 por hora y persona, 500 por espacio.
+2. Mientras está pendiente, quien propuso puede cambiarlo (sube `revision` y borra el pedido de cambio) o retirarlo. La otra persona puede pedir un cambio (hasta 280; sube `request_revision`) o firmar. `edit_commitment` exige las dos versiones que se estaban viendo.
+3. `sign_commitment(id, revision)` bloquea la fila, comprueba que la versión sea la que se estaba viendo y fija `signed_by`, `signed_at` y los dos nombres. Si el texto cambió, falla y la pantalla muestra el nuevo.
+4. Sellado, el trigger `commitments_keep_sealed` rechaza cualquier UPDATE o DELETE directo. Solo pasan las cascadas: borrar el espacio, o dejar en nulo `proposed_by`/`signed_by` al borrarse una cuenta.
+
+`/inicio` muestra un aviso cuando hay algo por firmar o un cambio pedido (`pendingCommitments`, que nunca hace fallar la página). Lo que se está escribiendo se guarda con `lib/drafts.ts` hasta enviarlo o cancelar.
+
+## Nosotros
+
+`/nosotros` abre la ficha de la otra persona y `?ver=mia` la propia. La lista de campos y sus límites vive en `lib/card.ts`, repetida como `check` en la base (`is_valid_card_fields`, `is_valid_card_extras`). Se edita por grupos en una hoja: cada formulario recuerda lo que mostraba al abrirse, envía solo los campos que cambiaron respecto de eso y `save_profile_card()` (`security invoker`) los mezcla; un valor vacío quita el campo. Los datos propios van con su punto de partida y se funden a tres bandas (`merge_card_extras`, y `mergeExtras` en `lib/card.ts`). El borrador, con ese punto de partida, queda en `localStorage` hasta guardar o cancelar.
+
+## Avisos emergentes
+
+`announcements` guarda ventanas que una persona ve una vez; el texto vive solo en la base. Con `confirm_question`, `components/AnnouncementDialog.tsx` la vuelve obligatoria y en dos pasos (leer, confirmar) y muestra un cierre (`closing_title`, `closing_body`) después de marcarla vista.
 
 ## Espacio activo
 

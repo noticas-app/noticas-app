@@ -1,5 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { CARD_EXTRAS_MAX, mergeExtras } from "../card";
+import { pendingFor } from "../commitments";
 import { INVITE_ALPHABET, INVITE_CODE_LENGTH, normalizeInviteCode } from "../invitations";
 import { isClosed, sealUnopened } from "../opening";
 import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor } from "../playlist";
@@ -9,6 +11,7 @@ import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistEntry, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  Commitment, CommitmentEdit, CommitmentInput, ProfileCard, ProfileCardPatch,
 } from "../types";
 
 /**
@@ -62,6 +65,8 @@ type Store = {
   vouchers: (Voucher & InSpace)[];
   announcements: (Announcement & { userId: string; createdAt: string; seenAt: string | null })[];
   dedications: (InSpace & { id: string; authorId: string; musicUrl: string; message: string | null; createdAt: string })[];
+  commitments: (Commitment & InSpace)[];
+  cards: (ProfileCard & InSpace)[];
 };
 
 // Firma de ejemplo (un garabato cualquiera) para ver cómo se ve una firma.
@@ -91,7 +96,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   const s: Store = {
     version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
     notes: [], reads: new Map(), favs: new Set(), reactions: new Map(),
-    attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [], announcements: [],
+    attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [], announcements: [], commitments: [], cards: [],
     prefs: {
       [I]: { ...defaults, thinkingOfYou: false },
       [L]: { ...defaults, thinkingOfYou: true },
@@ -141,6 +146,18 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
     { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: L, musicUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", message: "Para cuando te toque manejar con trancón.", createdAt: ago(36) },
     { id: crypto.randomUUID(), spaceId: SPACE_ID, authorId: I, musicUrl: "https://open.spotify.com/track/11dFghVXANMlKmJXsNCbNl", message: null, createdAt: ago(8) },
   );
+  s.commitments.push(
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, proposedBy: L, signedBy: I, title: "Hablar las cosas el mismo día",
+      detail: "Si algo nos molesta, lo decimos con calma antes de dormir.", changeRequest: null, revision: 1, requestRevision: 0,
+      signedAt: ago(24 * 6), proposerName: "Laura", signerName: "Iván", createdAt: ago(24 * 7) },
+    { id: crypto.randomUUID(), spaceId: SPACE_ID, proposedBy: L, signedBy: null, title: "Los domingos sin celulares a la mesa",
+      detail: null, changeRequest: null, revision: 1, requestRevision: 0, signedAt: null, proposerName: null, signerName: null, createdAt: ago(9) },
+  );
+  s.cards.push(
+    { spaceId: SPACE_ID, userId: L, birthday: "1996-04-18", extras: [{ label: "Mi emoji de siempre", value: "El girasol" }],
+      fields: { nickname: "Lau", food: "Ajiaco", fruit: "Mango", juice: "Lulo", color: "Verde salvia", comfort_me: "Un abrazo largo y sin preguntas al principio." } },
+    { spaceId: SPACE_ID, userId: I, birthday: null, extras: [], fields: { food: "Bandeja paisa", color: "Azul" } },
+  );
   s.plans.push(
     { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: L, description: "Ver una película en casa", done: false, createdAt: ago(70) },
     { id: crypto.randomUUID(), spaceId: SPACE_ID, createdBy: I, description: "Conocer el restaurante de arepas que nos recomendaron", done: false, createdAt: ago(60) },
@@ -153,7 +170,7 @@ function store(): Store {
   g.__noticasPreview ??= seedStore("demo");
   return g.__noticasPreview;
 }
-export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number; announcement?: "ivan" | "laura" } = {}) {
+export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolean; playlist?: number; announcement?: "ivan" | "laura"; confirm?: boolean } = {}) {
   const fresh = seedStore(kind);
   g.__noticasPreview = fresh;
   if (opts.playlist) seedLongPlaylist(fresh, opts.playlist);
@@ -162,6 +179,7 @@ export function resetPreview(kind: "demo" | "empty", opts: { legacyLink?: boolea
     fresh.announcements.push({
       id: crypto.randomUUID(), userId: PREVIEW_USERS[opts.announcement].id, title: "Hay algo nuevo",
       body: "Primera línea de ejemplo.\nSegunda línea de ejemplo.", link: { path: "/playlist", label: "Ver la novedad" },
+      confirm: opts.confirm ? { question: "¿Leíste todo?", closingTitle: "Gracias", closingBody: "Cierre de ejemplo.\nSegunda línea del cierre." } : null,
       createdAt: ago(1), seenAt: null,
     });
   }
@@ -252,7 +270,7 @@ export class PreviewRepo implements Repo {
     const me = this.meId;
     const pending = store().announcements.filter((a) => a.userId === me && !a.seenAt)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-    return pending ? { id: pending.id, title: pending.title, body: pending.body, link: pending.link } : null;
+    return pending ? { id: pending.id, title: pending.title, body: pending.body, link: pending.link, confirm: pending.confirm } : null;
   }
 
   async markAnnouncementSeen(id: string) {
@@ -801,6 +819,117 @@ export class PreviewRepo implements Repo {
     this.touch();
   }
 
+  // ------------------------------------------- Compromisos: mismas reglas que las funciones de la base
+
+  private static readonly SEALED = "Este compromiso ya está firmado: no se puede cambiar ni borrar.";
+
+  async listCommitments(): Promise<Commitment[]> {
+    const { spaceId } = await this.ctx();
+    return store().commitments.filter((c) => c.spaceId === spaceId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((c) => ({ ...c }));
+  }
+
+  async pendingCommitments() {
+    const { me } = await this.ctx();
+    return pendingFor(await this.listCommitments(), me);
+  }
+
+  private commitmentContext(context: { spaceId: string; partner: string | null }, needsPartner: boolean) {
+    if (needsPartner && !context.partner) throw new RepoError("no partner", "Para esto hace falta que la otra persona esté en el espacio.");
+  }
+
+  /** La fila del espacio activo, pendiente y en la que quien mira puede hacer lo pedido. */
+  private async openCommitment(id: string, who: "proposer" | "partner", needsPartner: boolean, revision?: number) {
+    const context = await this.write();
+    const c = store().commitments.find((x) => x.id === id && x.spaceId === context.spaceId);
+    if (!c) throw new RepoError("not found", "Ese compromiso ya no existe.");
+    this.commitmentContext(context, needsPartner);
+    if (c.signedAt) throw new RepoError("sealed", PreviewRepo.SEALED);
+    if (who === "proposer" && c.proposedBy !== context.me) throw new RepoError("denied", "Solo quien lo propuso puede cambiarlo o retirarlo.");
+    if (who === "partner" && c.proposedBy === context.me) throw new RepoError("denied", "La firma y el pedido de cambio son de la otra persona.");
+    if (revision !== undefined && c.revision !== revision) throw new RepoError("stale text", "El texto cambió mientras lo leías. Revisa la nueva versión antes de firmar.");
+    return { c, me: context.me };
+  }
+
+  async proposeCommitment(input: CommitmentInput) {
+    const context = await this.write(input.spaceId);
+    this.commitmentContext(context, true);
+    const { me, spaceId } = context;
+    const s = store();
+    if (s.commitments.filter((c) => c.proposedBy === me && Date.now() - new Date(c.createdAt).getTime() < 3600e3).length >= 30)
+      throw new RepoError("rate", "Demasiados compromisos seguidos. Intenta en un rato.");
+    if (s.commitments.filter((c) => c.spaceId === spaceId).length >= 500)
+      throw new RepoError("quota", "Este espacio llegó al máximo de 500 compromisos.");
+    const id = crypto.randomUUID();
+    s.commitments.push({
+      id, spaceId, proposedBy: me, signedBy: null, title: input.title, detail: input.detail, changeRequest: null, revision: 1, requestRevision: 0,
+      signedAt: null, proposerName: null, signerName: null, createdAt: new Date().toISOString(),
+    });
+    this.touch();
+    return { id };
+  }
+
+  async editCommitment(input: CommitmentEdit) {
+    const { c } = await this.openCommitment(input.id, "proposer", true);
+    if (c.revision !== input.revision) throw new RepoError("stale text", "El texto cambió mientras lo editabas. Revisa la nueva versión antes de guardar.");
+    if (c.requestRevision !== input.requestRevision) throw new RepoError("stale request", "Te pidieron un cambio mientras editabas. Léelo antes de guardar.");
+    Object.assign(c, { title: input.title, detail: input.detail, changeRequest: null, revision: c.revision + 1 });
+    this.touch();
+  }
+
+  async withdrawCommitment(id: string) {
+    const { c } = await this.openCommitment(id, "proposer", false);
+    const s = store();
+    s.commitments.splice(s.commitments.indexOf(c), 1);
+    this.touch();
+  }
+
+  async requestCommitmentChange(id: string, revision: number, message: string) {
+    const { c } = await this.openCommitment(id, "partner", true, revision);
+    c.changeRequest = message;
+    c.requestRevision += 1;
+    this.touch();
+  }
+
+  async signCommitment(id: string, revision: number) {
+    const context = await this.write();
+    const done = store().commitments.find((x) => x.id === id && x.spaceId === context.spaceId);
+    // Un doble toque de quien ya firmó no es un error.
+    if (done?.signedAt && done.signedBy === context.me && done.revision === revision) return;
+    const { c, me } = await this.openCommitment(id, "partner", true, revision);
+    const profiles = store().profiles;
+    Object.assign(c, {
+      signedBy: me, signedAt: new Date().toISOString(), changeRequest: null,
+      proposerName: profiles[c.proposedBy!].displayName, signerName: profiles[me].displayName,
+    });
+    this.touch();
+  }
+
+  // ------------------------------------------- Nosotros: cada quien escribe la suya
+
+  async listProfileCards(): Promise<ProfileCard[]> {
+    const { spaceId } = await this.ctx();
+    return structuredClone(store().cards.filter((c) => c.spaceId === spaceId));
+  }
+
+  async saveProfileCard(patch: ProfileCardPatch) {
+    const { me, spaceId } = await this.write(patch.spaceId);
+    const s = store();
+    let card = s.cards.find((c) => c.spaceId === spaceId && c.userId === me);
+    if (!card) s.cards.push(card = { spaceId, userId: me, birthday: null, fields: {}, extras: [] });
+    for (const [key, value] of Object.entries(patch.fields)) {
+      if (key === "birthday") card.birthday = value || null;
+      else if (value) card.fields[key] = value;
+      else delete card.fields[key];
+    }
+    if (patch.extras) {
+      const merged = mergeExtras(card.extras, patch.extrasBase ?? [], patch.extras);
+      if (merged.length > CARD_EXTRAS_MAX) throw new RepoError("too many", "Con lo que guardaste desde otro lado serían más de 10 datos tuyos. Quita alguno.");
+      card.extras = merged.map((e) => ({ ...e }));
+    }
+    this.touch();
+  }
+
   // ------------------------------------------- Nuestra playlist: mismas reglas que space_playlist()
 
   async listPlaylist(limit = PLAYLIST_PAGE): Promise<PlaylistPage> {
@@ -862,6 +991,8 @@ export class PreviewRepo implements Repo {
       plans: s.plans.filter((p) => p.spaceId === spaceId && p.createdBy === me),
       vouchers: s.vouchers.filter((v) => v.spaceId === spaceId && (v.authorId === me || v.recipientId === me)),
       dedications: s.dedications.filter((d) => d.spaceId === spaceId && d.authorId === me),
+      commitments: s.commitments.filter((c) => c.spaceId === spaceId && (c.proposedBy === me || c.signedBy === me)),
+      profile_cards: s.cards.filter((c) => c.spaceId === spaceId && c.userId === me),
       notification_preferences: s.prefs[me],
     };
   }

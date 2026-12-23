@@ -86,6 +86,15 @@ export const IconSpark = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M12 4.2c.5 3.9 2.6 6.4 6.6 7.4-4 1-6.1 3.5-6.6 7.4-.5-3.9-2.6-6.4-6.6-7.4 4-1 6.1-3.5 6.6-7.4z" /></svg>
 );
 
+// Compromisos: una hoja con sello.
+export const IconPact = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><path d="M13.4 20H6.2c-.3-5.4-.3-10.6 0-16 3.9-.3 7.7-.3 11.6 0 .2 2.6.2 5.1.1 7.6" /><path d="M9.2 8.4h5.6M9.2 11.8h4" /><circle cx="17" cy="16.4" r="3" /><path d="M15.6 19.2l-.6 2.4 2-1 2 1-.6-2.4" /></svg>
+);
+// Nosotros: dos personas.
+export const IconUs = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}><path d="M8.4 11.2a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8z" /><path d="M3.4 19c.8-2.9 2.7-4.4 5-4.4s4.2 1.5 5 4.4" /><path d="M16 11.6a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" /><path d="M15.6 14.5c2.4-.2 4.2 1.2 5 3.9" /></svg>
+);
+
 // Reacciones: cinco gestos, sin contadores.
 export function ReactionIcon({ kind, size = 26, filled = false }: { kind: ReactionKind; size?: number; filled?: boolean }) {
   const fill = filled ? "currentColor" : "none";

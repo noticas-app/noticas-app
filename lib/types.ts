@@ -275,6 +275,59 @@ export type PlaylistEntry = {
 export type PlaylistPage = { entries: PlaylistEntry[]; more: boolean };
 
 /** Un aviso emergente para una sola persona, que se muestra una vez. */
-export type Announcement = { id: string; title: string; body: string; link: { path: string; label: string } | null };
+export type Announcement = {
+  id: string;
+  title: string;
+  body: string;
+  link: { path: string; label: string } | null;
+  /** Si hay pregunta, el aviso no se cierra sin contestarla y después muestra el cierre. */
+  confirm: { question: string; closingTitle: string | null; closingBody: string | null } | null;
+};
 
 export type DedicationInput = { spaceId: string; musicUrl: string; message: string | null };
+
+/**
+ * Un compromiso de la pareja. Con `signedAt` está sellado: nadie lo cambia ni lo
+ * borra. `proposedBy` y `signedBy` quedan nulos si esa cuenta se borra; los
+ * nombres son los que tenían al firmar.
+ */
+export type Commitment = {
+  id: string;
+  proposedBy: string | null;
+  signedBy: string | null;
+  title: string;
+  detail: string | null;
+  /** El cambio que pidió la otra persona, mientras está pendiente. */
+  changeRequest: string | null;
+  /** Sube con cada cambio del texto: se firma una versión concreta. */
+  revision: number;
+  /** Sube con cada pedido de cambio: al editar se indica cuál se vio. */
+  requestRevision: number;
+  signedAt: string | null;
+  proposerName: string | null;
+  signerName: string | null;
+  createdAt: string;
+};
+
+export type PendingCommitments = { toSign: number; toReview: number };
+export type CommitmentInput = { spaceId: string; title: string; detail: string | null };
+/** `revision` y `requestRevision` son lo que quien edita tenía a la vista. */
+export type CommitmentEdit = { id: string; revision: number; requestRevision: number; title: string; detail: string | null };
+
+export type CardExtra = { label: string; value: string };
+
+/** La ficha de una persona en un espacio («Nosotros»). */
+export type ProfileCard = {
+  userId: string;
+  /** «aaaa-mm-dd» */
+  birthday: string | null;
+  fields: Record<string, string>;
+  extras: CardExtra[];
+};
+
+/**
+ * Lo que se guarda de una vez: solo lo editado. Vacío quita; `extras` nulo no se
+ * toca. `extrasBase` es la lista que había al abrir el formulario: así no se
+ * borra lo que se agregó desde otro lado.
+ */
+export type ProfileCardPatch = { spaceId: string; fields: Record<string, string>; extras: CardExtra[] | null; extrasBase: CardExtra[] | null };
