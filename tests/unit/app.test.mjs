@@ -1939,7 +1939,11 @@ test('compromisos: las medidas y las claves de la ficha son las mismas de la bas
     assert.match(commitments, new RegExp(`char_length\\(${column}\\) between 1 and ${max}\\b`), column);
   }
   const cards = sql('20261224000001_nosotros.sql');
-  const [short, long] = [...cards.matchAll(/e\.key = any \(array\[([\s\S]*?)\]\)/g)].map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((k) => k[1]).sort());
+  // Las claves son las de la última definición de is_valid_card_fields.
+  const latest = sql('20261224000003_nosotros_campos.sql');
+  const keyLists = (text) => [...text.matchAll(/e\.key = any \(array\[([\s\S]*?)\]\)/g)].map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((k) => k[1]).sort());
+  const [short, long] = keyLists(latest);
+  keyLists(cards).forEach((before, i) => assert.deepEqual(before.filter((key) => ![short, long][i].includes(key)), [], 'no se pierde ninguna clave'));
   const fields = CARD_GROUPS.flatMap((g) => g.fields);
   assert.deepEqual(short, fields.filter((f) => !f.long && !f.date).map((f) => f.key).sort());
   assert.deepEqual(long, fields.filter((f) => f.long).map((f) => f.key).sort());
@@ -1947,6 +1951,7 @@ test('compromisos: las medidas y las claves de la ficha son las mismas de la bas
   for (const piece of [`> ${CARD_SHORT_MAX} or`, `> ${CARD_LONG_MAX} or`, `jsonb_array_length(p_extras) > ${CARD_EXTRAS_MAX} `, `(e ->> 'label') > ${CARD_EXTRA_LABEL_MAX} `, `(e ->> 'value') > ${CARD_EXTRA_VALUE_MAX} `]) {
     assert.ok(cards.includes(piece), piece);
   }
+  for (const piece of [`> ${CARD_SHORT_MAX} or`, `> ${CARD_LONG_MAX} or`]) assert.ok(latest.includes(piece), piece);
 });
 
 test('compromisos: validación del texto, contando puntos de código', () => {
@@ -1958,6 +1963,19 @@ test('compromisos: validación del texto, contando puntos de código', () => {
   assert.equal(commitmentChangeSchema.safeParse({ id: UUID, revision: 1, message: ' ' }).success, false);
   assert.equal(commitmentChangeSchema.safeParse({ id: UUID, revision: 1, message: 'x'.repeat(281) }).success, false);
   for (const revision of [0, -1, 1.5, '1', undefined]) assert.equal(commitmentSignSchema.safeParse({ id: UUID, revision }).success, false, String(revision));
+});
+
+test('nosotros: los apartados nuevos van en orden y aceptan textos largos', () => {
+  assert.deepEqual(CARD_GROUPS.map((g) => g.title), [
+    'Sobre mí', 'Antojos', 'Gustos', 'Para regalos', 'Mi corazón', 'Miedos y límites', 'Cuando discutimos',
+    'Para cuidarnos', 'Mi historia', 'Día a día', 'Sueños', 'De ti',
+  ]);
+  const added = CARD_GROUPS.filter((g) => ['miedos', 'discutimos', 'historia', 'dia-a-dia', 'de-ti'].includes(g.id)).flatMap((g) => g.fields);
+  assert.equal(added.length, 14);
+  assert.ok(added.every((f) => f.long && !f.date));
+  const parse = (value) => profileCardSchema.safeParse({ spaceId: UUID, fields: Object.fromEntries(added.map((f) => [f.key, value])) });
+  assert.equal(parse('💛'.repeat(CARD_LONG_MAX)).success, true);
+  assert.equal(parse('x'.repeat(CARD_LONG_MAX + 1)).error.issues.length, added.length);
 });
 
 test('nosotros: solo claves conocidas, con medida; la fecha y lo inventado se revisan', () => {

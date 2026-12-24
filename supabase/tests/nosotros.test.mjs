@@ -205,3 +205,84 @@ test('«Descargar mis datos» trae solo la ficha propia', async () => {
   assert.deepEqual(data.commitments, []);
   assert.deepEqual((await t.call(a, `select public.export_my_data($1) as d`, [(await t.pair()).space]))[0].d.profile_cards, []);
 });
+
+// ------------------------------------------- apartados nuevos (20261224000003)
+
+const NEW_FIELDS_MIGRATION = '20261224000003_nosotros_campos.sql';
+const NEW_KEYS = [
+  'fears', 'dislikes', 'makes_me_sad', 'stresses_me', 'never_do',
+  'when_angry', 'need_when_angry',
+  'important_people', 'childhood_memory', 'proud_of',
+  'sleep_schedule', 'wake_me',
+  'like_about_you', 'favorite_memory_with_you',
+];
+const OLD_SHORT = [
+  'nickname', 'zodiac', 'birthplace',
+  'food', 'fruit', 'juice', 'drink', 'dessert', 'ice_cream', 'candy', 'restaurant',
+  'color', 'flower', 'song', 'artist', 'movie', 'series', 'book', 'animal', 'favorite_plan',
+  'shirt_size', 'pants_size', 'shoe_size', 'ring_size', 'perfume',
+];
+const OLD_LONG = [
+  'disliked_food', 'wishlist', 'makes_me_happy', 'bothers_me', 'comfort_me', 'love_language',
+  'allergies', 'calms_me', 'dream_trip', 'goal', 'with_you',
+];
+const filled = (keys, value) => Object.fromEntries(keys.map((key) => [key, value]));
+
+test('los apartados nuevos se guardan hasta 300 caracteres y lo demás se sigue rechazando', async () => {
+  const { a, b, space } = await t.pair();
+  await save(a, space, filled(NEW_KEYS, '💛'.repeat(300)));
+  const theirs = (await cards(b, space)).find((c) => c.user_id === a).fields;
+  assert.deepEqual(Object.keys(theirs).sort(), [...NEW_KEYS].sort());
+
+  for (const key of NEW_KEYS) {
+    for (const value of ['x'.repeat(301), '   ', 5, { nested: true }]) {
+      await assert.rejects(save(a, space, { [key]: value }), /profile_cards_fields_check/, `${key} ${JSON.stringify(value).slice(0, 20)}`);
+    }
+  }
+  for (const key of ['password', 'fear', 'Fears', 'like_about_me']) {
+    await assert.rejects(save(a, space, { [key]: 'x' }), /profile_cards_fields_check/, key);
+  }
+  await save(a, space, filled(NEW_KEYS, ''));
+  assert.deepEqual((await card(space, a)).fields, {});
+});
+
+test('actualización: la ficha ya guardada sigue válida y la función conserva dueño y permisos', async () => {
+  const fresh = await freshDatabase('noticas_cards_upgrade_test');
+  try {
+    const before = migrationFiles().filter((name) => name < NEW_FIELDS_MIGRATION);
+    await fresh.apply(before);
+    const u = actors(fresh.db);
+    const { a, space } = await u.pair();
+    const saveHere = (fields) => u.call(a, `select public.save_profile_card($1,$2::jsonb)`, [space, JSON.stringify(fields)]);
+    const old = { ...filled(OLD_SHORT, 'x'.repeat(80)), ...filled(OLD_LONG, 'y'.repeat(300)) };
+    await saveHere({ ...old, birthday: '1995-03-14' });
+    await assert.rejects(saveHere({ fears: 'x' }), /profile_cards_fields_check/);
+
+    const definition = async () => (await u.admin(`select p.proowner, p.proacl::text as acl, p.provolatile, p.prosecdef, p.proconfig,
+        has_function_privilege('anon', p.oid, 'execute') as anon,
+        has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+        has_function_privilege('service_role', p.oid, 'execute') as service_role
+      from pg_proc p where p.oid = 'public.is_valid_card_fields(jsonb)'::regprocedure`))[0];
+    const row = async () => (await u.admin(`select fields, extras, birthday::text as birthday, updated_at from public.profile_cards where user_id = $1`, [a]))[0];
+    const [definitionBefore, rowBefore] = [await definition(), await row()];
+
+    await fresh.apply([NEW_FIELDS_MIGRATION]);
+
+    assert.deepEqual(await definition(), definitionBefore);
+    assert.deepEqual([definitionBefore.anon, definitionBefore.authenticated, definitionBefore.service_role], [false, true, true]);
+    assert.deepEqual(await row(), rowBefore, 'la migración no toca datos');
+    assert.equal((await u.admin(`select bool_and(public.is_valid_card_fields(fields)) as ok from public.profile_cards`))[0].ok, true);
+    // Las reglas de antes no cambian.
+    for (const fields of [{ food: 'x'.repeat(81) }, { goal: 'x'.repeat(301) }, { password: 'x' }]) {
+      await assert.rejects(saveHere(fields), /profile_cards_fields_check/, JSON.stringify(fields).slice(0, 40));
+    }
+    // Lo nuevo se suma sin pisar lo guardado.
+    await saveHere({ fears: 'A las alturas' });
+    assert.deepEqual((await row()).fields, { ...old, fears: 'A las alturas' });
+    // Pegarla por error otra vez no rompe nada.
+    await fresh.apply([NEW_FIELDS_MIGRATION]);
+    assert.deepEqual(await definition(), definitionBefore);
+  } finally {
+    await fresh.db.end();
+  }
+});

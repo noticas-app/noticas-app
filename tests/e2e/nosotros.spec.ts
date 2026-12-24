@@ -95,6 +95,35 @@ test("cada quien llena la suya de a poco y la otra persona la lee", async ({ bro
   await laura.ctx.close();
 });
 
+test("los apartados nuevos se llenan y la otra persona los lee", async ({ browser, page }) => {
+  await signIn(page, "ivan");
+  await page.goto("/nosotros?ver=mia");
+  await expect(page.getByTestId("my-card").getByRole("heading", { level: 2 })).toHaveText([
+    "Sobre mí", "Antojos", "Gustos", "Para regalos", "Mi corazón", "Miedos y límites", "Cuando discutimos",
+    "Para cuidarnos", "Mi historia", "Día a día", "Sueños", "De ti", "Lo tuyo",
+  ]);
+
+  await openSheet(page, "miedos");
+  await page.getByTestId("field-fears").fill("A las alturas");
+  await page.getByTestId("field-never_do").fill("x".repeat(400));
+  await expect(page.getByTestId("field-never_do")).toHaveValue("x".repeat(300));
+  await save(page, "miedos");
+  await openSheet(page, "de-ti");
+  await page.getByLabel("Lo que más me gusta de ti").fill("Tu risa");
+  await save(page, "de-ti");
+  await page.reload();
+  await expect(sheet(page, "miedos")).toContainText("A las alturas");
+
+  const laura = await newSession(browser, "laura");
+  await laura.page.goto("/nosotros");
+  await expect(sheet(laura.page, "miedos")).toContainText("A qué le tengo miedo");
+  await expect(sheet(laura.page, "miedos")).toContainText("A las alturas");
+  await expect(sheet(laura.page, "de-ti")).toContainText("Tu risa");
+  // Los que siguen vacíos no aparecen.
+  await expect(sheet(laura.page, "discutimos")).toHaveCount(0);
+  await laura.ctx.close();
+});
+
 test("lo escrito no se pierde al cambiar de pantalla; cancelar y guardar lo olvidan", async ({ page }) => {
   await signIn(page, "ivan");
   await page.goto("/nosotros?ver=mia");

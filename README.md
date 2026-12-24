@@ -6,7 +6,7 @@ Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, 
 
 Además tienen **Nuestra playlist**: las canciones de YouTube y Spotify que se dedican entre ustedes (con un mensaje de hasta 140 caracteres) y las que llegan en las noticas, juntas y de la más nueva a la más vieja, con reproductor al tocar. La canción de una notica recibida aparece cuando se abre esa notica, nunca antes.
 
-Y dos rincones sobre ustedes: **Compromisos**, acuerdos que una persona propone y la otra firma (una vez firmados no se pueden editar ni borrar desde la app), y **Nosotros**, una ficha por persona con sus gustos, tallas, fechas y lo que quiera contar, para no tener que adivinar.
+Y dos rincones sobre ustedes: **Compromisos**, acuerdos que una persona propone y la otra firma (una vez firmados no se pueden editar ni borrar desde la app), y **Nosotros**, una ficha por persona con sus gustos, tallas, fechas, miedos, historia y lo que quiera contar, para no tener que adivinar.
 
 Al entrar, **Tienes pendiente** reúne las noticas sin abrir y los compromisos que esperan algo de ti; «Rincones» lleva el número de esos compromisos. El botón **Pensé en ti** le llega a la otra persona, que ve cuántas veces fue hoy (en Inicio) y en total (en Recuerdos).
 

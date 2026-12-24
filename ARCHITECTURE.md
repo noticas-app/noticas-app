@@ -128,7 +128,7 @@ Inicio muestra cuántas veces lo mandó la pareja desde la medianoche de Bogotá
 
 ## Nosotros
 
-`/nosotros` abre la ficha de la otra persona y `?ver=mia` la propia. La lista de campos y sus límites vive en `lib/card.ts`, repetida como `check` en la base (`is_valid_card_fields`, `is_valid_card_extras`). Se edita por grupos en una hoja: cada formulario recuerda lo que mostraba al abrirse, envía solo los campos que cambiaron respecto de eso y `save_profile_card()` (`security invoker`) los mezcla; un valor vacío quita el campo. Los datos propios van con su punto de partida y se funden a tres bandas (`merge_card_extras`, y `mergeExtras` en `lib/card.ts`). El borrador, con ese punto de partida, queda en `localStorage` hasta guardar o cancelar.
+`/nosotros` abre la ficha de la otra persona y `?ver=mia` la propia. La lista de campos y sus límites vive en `lib/card.ts`, repetida como `check` en la base (`is_valid_card_fields`, `is_valid_card_extras`); un campo nuevo pide una migración que redefina `is_valid_card_fields` sin quitar claves (la última es `20261224000003_nosotros_campos.sql`). Se edita por grupos en una hoja: cada formulario recuerda lo que mostraba al abrirse, envía solo los campos que cambiaron respecto de eso y `save_profile_card()` (`security invoker`) los mezcla; un valor vacío quita el campo. Los datos propios van con su punto de partida y se funden a tres bandas (`merge_card_extras`, y `mergeExtras` en `lib/card.ts`). El borrador, con ese punto de partida, queda en `localStorage` hasta guardar o cancelar.
 
 ## Avisos emergentes
 
