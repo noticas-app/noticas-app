@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
 import { extractLink, isMusicUrl, linkProblem } from "./link";
-import { DEDICATION_MESSAGE_MAX, playlistSong } from "./playlist";
+import { DEDICATION_MESSAGE_MAX, playlistSong, SONG_COMMENT_MAX } from "./playlist";
 import { CARD_BIRTHDAY_MIN, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX, CARD_FIELDS, cardFieldMax } from "./card";
 import { COMMITMENT_CHANGE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_TITLE_MAX } from "./commitments";
 import { todayInBogota } from "./time";
@@ -99,6 +99,17 @@ export const noteEditSchema = z
   .transform(({ keepLink, ...rest }) => (keepLink ? { ...rest, musicUrl: undefined as string | null | undefined } : rest));
 
 export const reactionSchema = z.enum(REACTIONS).nullable();
+
+/** The playlist song being acted on. */
+export const songTargetSchema = z.object({ spaceId: z.uuid(), source: z.enum(["dedication", "note"]), id: z.uuid() });
+
+/** A song comment: a single line of up to 140 code points. Empty removes it (null). */
+export const songCommentSchema = z
+  .string()
+  .nullable()
+  .transform((v) => cleanText(v ?? "").replace(/\s*\n\s*/g, " "))
+  .pipe(z.string().refine((v) => Array.from(v).length <= SONG_COMMENT_MAX, `El comentario puede tener hasta ${SONG_COMMENT_MAX} caracteres.`))
+  .transform((v) => v || null);
 
 export const memorySchema = z.object({
   spaceId: z.uuid(),

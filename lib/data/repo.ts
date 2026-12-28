@@ -1,6 +1,6 @@
 import type {
   Account, Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -106,6 +106,23 @@ export interface Repo {
   createDedication(input: DedicationInput): Promise<{ id: string }>;
   /** Solo quien la dedicó. Las canciones que vienen de una notica no se quitan: se borra la notica. */
   deleteDedication(id: string): Promise<void>;
+
+  /**
+   * Reactions, comments and heard signals for these songs of the active space,
+   * limited to the ones the viewer can see. Null if they could not be loaded;
+   * never throws.
+   */
+  songResponses(songIds: string[]): Promise<SongResponses | null>;
+  /** The viewer's own reaction to a visible song; null removes it. */
+  setSongReaction(song: SongTarget, reaction: ReactionKind | null): Promise<void>;
+  /** The viewer's own comment (already validated, up to 140); null removes it. */
+  setSongComment(song: SongTarget, comment: string | null): Promise<void>;
+  /** The viewer tapped play. Only counts if the song is the partner's; never throws. */
+  markSongHeard(song: SongTarget): Promise<void>;
+  /** What is new since the last playlist visit. Null if it could not be loaded; never throws. */
+  playlistNews(): Promise<PlaylistNews | null>;
+  /** Marks as seen everything up to `until` (the `checkedAt` of the reading). */
+  markPlaylistSeen(spaceId: string, until: string): Promise<void>;
 
   /** Los compromisos del espacio activo, del más nuevo al más viejo. */
   listCommitments(): Promise<Commitment[]>;

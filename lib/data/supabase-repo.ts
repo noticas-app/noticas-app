@@ -6,14 +6,14 @@ import { isClosed, sealUnopened } from "../opening";
 import { announcementFromRow, type AnnouncementRow } from "../announcement";
 import { pendingFor } from "../commitments";
 import { countsAsPending, UNREAD_SCAN_LIMIT } from "../pending";
-import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, type PlaylistRow } from "../playlist";
+import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, playlistNewsFromJson, songResponsesFromJson, type PlaylistRow } from "../playlist";
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  Announcement, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  Announcement, PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   CardExtra, Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -747,6 +747,62 @@ export class SupabaseRepo implements Repo {
       .eq("id", id).eq("space_id", v.spaceId).eq("author_id", v.me.id).select("id");
     if (error) fail(error);
     if (!data?.length) throw new RepoError("not found", "Esa canción no es tuya o ya no existe.");
+  }
+
+  // Reactions, comments, listens and news. The tables are read-only for clients:
+  // every write goes through database functions, which decide who can see the
+  // song and enforce the pause. These reads are optional: if they fail, the
+  // playlist and navigation keep working.
+
+  async songResponses(songIds: string[]): Promise<SongResponses | null> {
+    if (!songIds.length) return { feedback: [], heard: [] };
+    try {
+      const v = await this.requireViewer();
+      const { data, error } = await this.sb.rpc("song_responses", { p_space: v.spaceId, p_songs: songIds });
+      return error ? quiet("song responses", error) : songResponsesFromJson(data);
+    } catch (e) {
+      return quiet("song responses", e);
+    }
+  }
+
+  async setSongReaction(song: SongTarget, reaction: ReactionKind | null) {
+    const v = await this.requireSpace(song.spaceId);
+    const { error } = await this.sb.rpc("set_song_reaction", { p_space: v.spaceId, p_source: song.source, p_song: song.id, p_reaction: reaction });
+    if (error) fail(error, "No pudimos guardar tu reacción. Inténtalo nuevamente.");
+  }
+
+  async setSongComment(song: SongTarget, comment: string | null) {
+    const v = await this.requireSpace(song.spaceId);
+    const { error } = await this.sb.rpc("set_song_comment", { p_space: v.spaceId, p_source: song.source, p_song: song.id, p_comment: comment });
+    if (error) fail(error, "No pudimos guardar tu comentario. Lo que escribiste sigue aquí, inténtalo nuevamente.");
+  }
+
+  async markSongHeard(song: SongTarget) {
+    try {
+      const v = await this.requireViewer();
+      if (v.spaceId !== song.spaceId || v.space.paused) return;
+      const { error } = await this.sb.rpc("mark_song_heard", { p_space: v.spaceId, p_source: song.source, p_song: song.id });
+      if (error) quiet("song listen", error);
+    } catch (e) {
+      quiet("song listen", e);
+    }
+  }
+
+  async playlistNews(): Promise<PlaylistNews | null> {
+    try {
+      const v = await this.requireViewer();
+      const { data, error } = await this.sb.rpc("playlist_news", { p_space: v.spaceId });
+      return error ? quiet("playlist news", error) : playlistNewsFromJson(data);
+    } catch (e) {
+      return quiet("playlist news", e);
+    }
+  }
+
+  async markPlaylistSeen(spaceId: string, until: string) {
+    const v = await this.requireViewer();
+    if (v.spaceId !== spaceId) throw new RepoError("stale space", STALE_SPACE);
+    const { error } = await this.sb.rpc("mark_playlist_seen", { p_space: v.spaceId, p_until: until });
+    if (error) fail(error);
   }
 
   // ------------------------------------------------------------ Compromisos

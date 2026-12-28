@@ -2,16 +2,21 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { LinkPending } from "@/components/LinkPending";
+import { SyncPending } from "@/components/PendingBadge";
 import { IlluRecord } from "@/components/illustrations";
 import { SongPreview } from "@/components/SongPreview";
 import { tapePattern } from "@/components/paper";
 import { getRepo } from "@/lib/data";
 import { isPreviewMode } from "@/lib/env";
+import { songCount } from "@/lib/pending";
+import { getPlaylistNews } from "@/lib/pending-server";
 import { PLAYLIST_MAX, PLAYLIST_PAGE, playlistLimit, playlistSong } from "@/lib/playlist";
 import type { SongMeta } from "@/lib/song";
 import { fetchSongMeta, previewSongMeta } from "@/lib/song-meta";
 import { formatWhen } from "@/lib/time";
 import { DedicateSong, DeleteDedication } from "./DedicateSong";
+import { PlaylistSeen } from "./PlaylistSeen";
+import { SongResponse } from "./SongResponse";
 
 export const metadata: Metadata = { title: "Nuestra playlist" };
 
@@ -29,8 +34,8 @@ export default async function PlaylistPage({ searchParams }: { searchParams: Pro
   // Cuántas canciones se piden: 100 de entrada y «Ver más» sube de 100 en 100 (hasta 500), sin JavaScript.
   const limit = playlistLimit(mostrar);
   const repo = await getRepo();
-  // getViewer() ya lo pidió el layout (se reutiliza): aquí solo cuesta una consulta, la de la lista.
-  const [viewer, { entries, more }] = await Promise.all([repo.getViewer(), repo.listPlaylist(limit)]);
+  // The layout already requested getViewer() and the playlist news (both are reused).
+  const [viewer, { entries, more }, { news, at }] = await Promise.all([repo.getViewer(), repo.listPlaylist(limit), getPlaylistNews()]);
   if (!viewer) return null;
   const me = viewer.me.id;
   const partner = viewer.partner?.displayName ?? "la otra persona";
@@ -53,8 +58,16 @@ export default async function PlaylistPage({ searchParams }: { searchParams: Pro
     return [{ entry, song, meta }];
   });
 
+  // Reactions and the heard signal: if they fail to load, songs still render without that part.
+  // Test-only cookie (preview mode): makes this read fail, see tests/e2e/reacciones.spec.ts.
+  const broken = preview && (await cookies()).get("noticas_preview_responses_fail")?.value === "1";
+  const responses = broken ? null : await repo.songResponses(items.map(({ entry }) => entry.id)).catch(() => null);
+
   return (
     <div className="flex max-w-4xl flex-col gap-10">
+      {news && <SyncPending kind="songs" count={songCount(news)} at={at} />}
+      {/* Without the responses on screen nothing was seen: the news stays pending. */}
+      {responses && songCount(news) > 0 && <PlaylistSeen spaceId={viewer.spaceId} checkedAt={news!.checkedAt} />}
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-[2.15rem] font-[420] leading-tight">Nuestra playlist</h1>
@@ -90,6 +103,8 @@ export default async function PlaylistPage({ searchParams }: { searchParams: Pro
             const mine = entry.authorId === me;
             const fromNote = entry.source === "note";
             const who = fromNote ? (mine ? "En tu notica" : `En una notica de ${partner}`) : mine ? "Dedicada por ti" : `Dedicada por ${partner}`;
+            const target = { spaceId: viewer.spaceId, source: entry.source, id: entry.id };
+            const said = responses?.feedback.filter((f) => f.source === entry.source && f.songId === entry.id);
             return (
               <li key={`${entry.source}:${entry.id}`}>
                 <article
@@ -100,7 +115,8 @@ export default async function PlaylistPage({ searchParams }: { searchParams: Pro
                   data-provider={song.provider}
                 >
                   <span className="tape" data-pattern={tapePattern(entry.id)} />
-                  <SongPreview className="mt-0" url={song.openUrl} song={song} meta={meta} />
+                  {/* Playing the partner's song lets them know you listened to it. */}
+                  <SongPreview className="mt-0" url={song.openUrl} song={song} meta={meta} listen={!mine && !paused ? target : undefined} />
                   {entry.message && (
                     <p
                       className={`ink-text whitespace-pre-line break-words ${viewer.me.handwriting ? "hand text-[1.3rem] leading-snug" : "print-text"}`}
@@ -126,6 +142,16 @@ export default async function PlaylistPage({ searchParams }: { searchParams: Pro
                       <span className="-mr-3"><DeleteDedication id={entry.id} /></span>
                     ) : null}
                   </footer>
+                  {said && (
+                    <SongResponse
+                      song={target}
+                      partnerName={partner}
+                      heard={mine && responses!.heard.includes(entry.id)}
+                      mine={said.find((f) => f.userId === me) ?? null}
+                      theirs={said.find((f) => f.userId !== me) ?? null}
+                      canRespond={Boolean(viewer.partner) && !paused}
+                    />
+                  )}
                 </article>
               </li>
             );

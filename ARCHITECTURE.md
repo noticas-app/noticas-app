@@ -80,6 +80,7 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | `notification_preferences.thinking_of_you` en `false` | «Pensé en ti» es opt-in. |
 | Funciones `sealed_notes(espacio)` y `export_my_data(espacio)` | Ver sobres sin contenido; exportación respetando RLS. |
 | Tabla `dedications` (espacio, autor, enlace, mensaje de hasta 140) y función `space_playlist(espacio, límite)` | «Nuestra playlist». Las dedicatorias son de las dos personas desde que se guardan; las canciones de noticas no se copian: `space_playlist()` (`security invoker`) junta las dos fuentes en una sola consulta y aplica ahí quién ve qué. |
+| Tablas `song_feedback`, `song_listens`, `playlist_visits`, `playlist_news_baseline`; funciones `set_song_reaction`, `set_song_comment`, `mark_song_heard`, `heard_songs`, `song_responses`, `playlist_news`, `mark_playlist_seen`, `my_song_feedback` | Reacciones, comentario corto, «ya la escuchó» y novedades de la playlist. El cliente solo tiene SELECT; todo se escribe con las funciones. |
 
 | Tabla `commitments` y funciones `propose_commitment`, `edit_commitment`, `withdraw_commitment`, `request_commitment_change`, `sign_commitment` | «Compromisos». El cliente solo tiene SELECT; todo cambio pasa por las funciones. |
 | Tabla `profile_cards` y función `save_profile_card` | «Nosotros». Una ficha por (espacio, persona), atada a `space_members` en cascada; cada quien escribe la suya. |
@@ -94,6 +95,10 @@ Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatari
 2. **Canciones de noticas** (`notes.music_url`): solo YouTube y Spotify, de noticas **entregadas** (ni borradores ni programadas) y que quien mira ya puede ver: las que escribió, o las recibidas que **ya abrió** (`note_reads`). Una recibida sin abrir no adelanta su canción ni su texto. Sale el inicio del texto (140 caracteres) y un enlace a la notica; no se quita desde la playlist.
 
 La lista se calcula en el servidor y en las dos implementaciones del repositorio con la misma regla: `space_playlist(espacio, límite)` en SQL para Supabase (límite de 1 a 1000) y `lib/playlist.ts` (`notePlaylistEntries`, `playlistRowsFor`) para la vista previa. Los dos repositorios piden el doble de lo que se muestra (`playlistFetchSize`, acotado a 1000) y pasan las filas por `playlistFromRows`, que descarta lo que no se puede incrustar (un canal de YouTube, por ejemplo, pasa el filtro de host de la base pero no es una canción), ordena y recorta a lo pedido; así esos enlaces no se comen el cupo y `more` dice si hay canciones más viejas. Los recortes cuentan puntos de código (como `char_length`/`left`) y el desempate es el mismo en SQL y JavaScript: instante al microsegundo y luego `id`. La interfaz no decide nada de privacidad. Escribir pasa por `dedicateSongAction`/`deleteDedicationAction` (zod en `dedicationSchema`: del texto pegado se queda con el primer enlace, solo YouTube o Spotify, se guarda la dirección canónica) y por la RLS. No hay aviso push ni Realtime para las dedicatorias (pendiente).
+
+### Respuestas a las canciones
+
+Debajo de cada canción (de las dos fuentes) cada persona puede dejar **una reacción y un comentario de hasta 140 caracteres**, y cambiarlos o quitarlos. `components/SongPreview.tsx` solo crea el reproductor al tocar; si la canción es de la otra persona, ese toque llama `mark_song_heard()` y quien la puso ve «ya la escuchó». La playlist pide todo de una vez con `song_responses(espacio, ids)`; si falla, las canciones se ven igual, sin esa parte. Solo se puede leer o escribir sobre una canción que quien llama ve en la playlist (la misma regla de `space_playlist()`), y en pausa se lee pero no se escribe. No hay aviso push ni Realtime para las respuestas.
 
 **Cómo se llega:** desde cualquier pantalla, con la pestaña «Rincones» de la barra inferior, que abre una hoja (`components/CornersSheet.tsx`) con Compromisos, Nosotros, la playlist, los vales (si están encendidos en Perfil), la cajita de planes, Recuerdos y Guardadas. En escritorio esos destinos van directos en la columna lateral. Cada uno tiene su propia vista (la cajita de planes en `/planes`; Recuerdos es solo el álbum) y los «rinconcitos» de Inicio siguen ahí.
 
@@ -110,17 +115,19 @@ Lo que espera algo de cada persona (firmar o atender un cambio pedido) se muestr
 
 ## Tienes pendiente
 
-No se guarda nada nuevo: lo pendiente se deriva en cada lectura (`lib/pending.ts`), así que desaparece solo al resolverlo.
+Lo pendiente se deriva en cada lectura (`lib/pending.ts`), así que desaparece solo al resolverlo. La excepción es la playlist: se guarda la última visita (`playlist_visits`) y lo nuevo desaparece al visitarla.
 
 | Fila en Inicio | De dónde sale | Se limpia al |
 | --- | --- | --- |
 | Noticas sin abrir | Recibidas en el espacio activo, ya entregadas (una programada no cuenta) y sin lectura propia en `note_reads`. Un sobre «Abre cuando…» solo cuenta si tenía fecha y ya llegó. Se revisan las 500 más nuevas. | Abrirla |
 | Compromisos por firmar | Pendientes que propuso la otra persona y sin pedido de cambio abierto | Firmar o pedir un cambio |
 | Cambios pedidos | Pendientes propios con `change_request` | Editar o retirar |
+| Canciones nuevas | Dedicatorias de la otra persona posteriores a la última visita (y a la migración). Las canciones de noticas no cuentan: ya cuenta la notica sin abrir | Visitar la playlist |
+| Respuestas a tus canciones | Reacción o comentario de la otra persona a una canción propia, posterior a la última visita. Escuchar no cuenta | Visitar la playlist |
 
-Los compromisos solo cuentan con pareja y sin pausa; su suma es el número de «Rincones» y de «Compromisos». `getPending()` (`lib/pending-server.ts`) hace las dos consultas en paralelo y las comparte entre el layout y la página de una misma petición; si una falla, no se muestra esa parte.
+Los compromisos solo cuentan con pareja y sin pausa; su suma es el número de «Compromisos», y las canciones y respuestas nuevas, el de «Nuestra playlist» (`playlist_news()`); «Rincones» lleva los dos. La playlist marca la visita desde el navegador, una vez a la vista (`mark_playlist_seen()`, con la hora de la lectura). `getPending()` (`lib/pending-server.ts`) hace las consultas en paralelo y las comparte entre el layout y la página de una misma petición; si una falla, no se muestra esa parte.
 
-El layout no se repinta al navegar entre páginas. Las acciones propias llaman `revalidatePath("/", "layout")`, y además Inicio y Compromisos le pasan al shell el número que acaban de leer (`SyncPending`; manda la lectura más nueva). Lo que proponga la otra persona se ve al abrir Inicio o Compromisos, o al volver a la app: `commitments` no está en Realtime.
+El layout no se repinta al navegar entre páginas. Las acciones propias llaman `revalidatePath("/", "layout")`, y además Inicio, Compromisos y la playlist le pasan al shell el número que acaban de leer (`SyncPending`; manda la lectura más nueva). Lo que proponga la otra persona se ve al abrir Inicio o Compromisos, o al volver a la app: `commitments` no está en Realtime.
 
 ## «Pensé en ti»: cuentas
 

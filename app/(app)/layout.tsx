@@ -9,7 +9,7 @@ import { SpaceSwitcher } from "@/components/SpaceSwitcher";
 import { ToastProvider } from "@/components/Toast";
 import { getRepo } from "@/lib/data";
 import { supabaseConfig } from "@/lib/env";
-import { badgeReading, commitmentCount } from "@/lib/pending";
+import { badgeReading, commitmentCount, songCount } from "@/lib/pending";
 import { getPending } from "@/lib/pending-server";
 import { getSensory } from "@/lib/sensory-server";
 import { readPendingInvite } from "@/lib/space-cookies";
@@ -29,7 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <ToastProvider>
-      <AppShell preview={repo.mode === "preview"} vales={prefs.vales} badge={badgeReading(commitmentCount(pending.commitments), pending.at)} switcher={<SpaceSwitcher spaces={viewer.spaces} spaceId={viewer.spaceId} />}>
+      <AppShell preview={repo.mode === "preview"} vales={prefs.vales} badges={{ commitments: badgeReading(commitmentCount(pending.commitments), pending.at), songs: badgeReading(songCount(pending.songs), pending.at) }} switcher={<SpaceSwitcher spaces={viewer.spaces} spaceId={viewer.spaceId} />}>
         <OfflineBanner />
         <SpaceBanner
           spaceId={space.id}

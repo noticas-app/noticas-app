@@ -1,4 +1,4 @@
-import type { Ink, PaperColor, PaperStyle, Stamp } from "@/lib/types";
+import type { Ink, PaperColor, PaperStyle, SongTarget, Stamp } from "@/lib/types";
 import { classifyLink } from "@/lib/link";
 import type { Song, SongMeta } from "@/lib/song";
 import { LinkCardFor } from "./LinkCard";
@@ -28,7 +28,7 @@ const SHEET_PAD: Record<PaperStyle, string> = {
 /** La hoja completa de una notica, tal como la ve quien la recibe. */
 export function NoteSheet({
   uid, content, paperColor, paperStyle, ink = "grafito", stamp = "ninguna", hand, signerName, signaturePath,
-  dateLabel, musicUrl, linkPreview, images = [], tape = true,
+  dateLabel, musicUrl, linkPreview, listen, images = [], tape = true,
 }: {
   uid: string;
   content: string;
@@ -49,6 +49,8 @@ export function NoteSheet({
    * cualquier otro enlace queda la tarjeta simple de enlace.
    */
   linkPreview?: { song: Song | null; meta: Promise<SongMeta | null> };
+  /** Recipient only: tapping play counts as having listened to the song. */
+  listen?: SongTarget;
   images?: { id: string; url: string; type: "photo" | "drawing" }[];
   tape?: boolean;
 }) {
@@ -90,7 +92,7 @@ export function NoteSheet({
       )}
 
       {musicUrl && (embedded && linkPreview ? (
-        <SongPreview key={embedded.key} url={musicUrl} song={embedded} meta={linkPreview.meta} />
+        <SongPreview key={embedded.key} url={musicUrl} song={embedded} meta={linkPreview.meta} listen={embedded.provider === "tiktok" ? undefined : listen} />
       ) : info ? (
         <LinkCardFor url={musicUrl} />
       ) : (

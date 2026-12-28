@@ -83,15 +83,15 @@ const { authorizedCron } = await import('../../lib/cron-auth.ts');
 const { noteEditSchema, noteInputSchema, isMusicUrl } = await import('../../lib/validation.ts');
 const { readReceipt, receiptLabel, editedLabel } = await import('../../lib/receipts.ts');
 const { formatRemaining, formatTimes, startOfDayInBogota } = await import('../../lib/time.ts');
-const { badgeLabel, badgeReading, commitmentCount, commitmentsActionable, freshest, pendingRows } = await import('../../lib/pending.ts');
+const { badgeLabel, badgeReading, commitmentCount, commitmentsActionable, freshest, pendingRows, songCount } = await import('../../lib/pending.ts');
 const { mustKeepOriginal } = await import('../../lib/shrink-image.ts');
 const { parseSong, parseTikTokShort, validateOembed, THUMBNAIL_RULES, YOUTUBE_EMBED_ORIGIN, SPOTIFY_EMBED_ORIGIN, TIKTOK_EMBED_ORIGIN } = await import('../../lib/song.ts');
 const { parseLink, isValidLink, linkProblem, LINK_PROBLEMS, extractLink, splitHost, linkMarkKind, hostLabel, describeLink, classifyLink } = await import('../../lib/link.ts');
 const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok-short.ts');
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
-const { dedicationSchema } = await import('../../lib/validation.ts');
-const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX } = await import('../../lib/playlist.ts');
-const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction } = await import('../../app/actions.ts');
+const { dedicationSchema, songCommentSchema, songTargetSchema } = await import('../../lib/validation.ts');
+const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, songResponsesFromJson, playlistNewsFromJson, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX, SONG_COMMENT_MAX } = await import('../../lib/playlist.ts');
+const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction, setSongReactionAction, setSongCommentAction, markSongHeardAction, markPlaylistSeenAction } = await import('../../app/actions.ts');
 const { pendingFor, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
 const { CARD_GROUPS, CARD_SHORT_MAX, CARD_LONG_MAX, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX } = await import('../../lib/card.ts');
 const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileCardSchema } = await import('../../lib/validation.ts');
@@ -2340,4 +2340,201 @@ test('vista previa: mismas cuentas que Supabase (sin abrir, «Pensé en ti» y s
   await sam.createSpace();
   assert.equal(await sam.countNudges(), null);
   resetPreview('demo');
+});
+
+// ---------------------------------------------------- Playlist reactions, listens and news
+
+const SONG_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SPACE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+test('canciones: el comentario queda en una línea, cuenta puntos de código y vacío es quitarlo', () => {
+  assert.equal(songCommentSchema.parse('  Me encantó \n\n mucho  '), 'Me encantó mucho');
+  for (const empty of ['', '   ', '\n\t', null]) assert.equal(songCommentSchema.parse(empty), null);
+  assert.equal(Array.from(songCommentSchema.parse('😀'.repeat(SONG_COMMENT_MAX))).length, 140);
+  assert.equal(songCommentSchema.safeParse('😀'.repeat(141)).success, false);
+  assert.equal(songTargetSchema.safeParse({ spaceId: SPACE_ID, source: 'note', id: SONG_ID }).success, true);
+  for (const bad of [{ spaceId: SPACE_ID, source: 'memory', id: SONG_ID }, { spaceId: SPACE_ID, source: 'note', id: 'x' }, null]) {
+    assert.equal(songTargetSchema.safeParse(bad).success, false);
+  }
+});
+
+test('canciones: lo que llega de la base con otra forma se descarta, nunca se inventa', () => {
+  const row = { source: 'dedication', song_id: 'd', user_id: 'u', reaction: 'beso', comment: null };
+  assert.deepEqual(songResponsesFromJson({ feedback: [row, { ...row, reaction: 'otra' }, { ...row, source: 'x' }, null], heard: ['d', 7] }),
+    { feedback: [{ source: 'dedication', songId: 'd', userId: 'u', reaction: 'beso', comment: null }], heard: ['d'] });
+  for (const bad of [null, [], 'x', {}, { feedback: [] }]) assert.equal(songResponsesFromJson(bad), null);
+  assert.deepEqual(playlistNewsFromJson({ new_songs: 1, new_replies: 0, checked_at: '2026-12-28T10:00:00.5+00:00' }),
+    { newSongs: 1, newReplies: 0, checkedAt: '2026-12-28T10:00:00.5+00:00' });
+  for (const bad of [null, [], { new_songs: '1', new_replies: 0, checked_at: 'x' }, { new_songs: 1, new_replies: -1, checked_at: 'x' }, { new_songs: 1, new_replies: 0 }]) {
+    assert.equal(playlistNewsFromJson(bad), null);
+  }
+});
+
+test('pendientes: las novedades de la playlist tienen sus filas, su número y su texto', () => {
+  const news = { newSongs: 1, newReplies: 2, checkedAt: 'x' };
+  assert.deepEqual(pendingRows(null, null, news), [
+    { kind: 'songs', text: '1 canción nueva para ti', href: '/playlist' },
+    { kind: 'replies', text: '2 respuestas nuevas a tus canciones', href: '/playlist' },
+  ]);
+  assert.deepEqual(pendingRows(null, null, { ...news, newSongs: 3, newReplies: 1 }).map((r) => r.text), ['3 canciones nuevas para ti', '1 respuesta nueva a tus canciones']);
+  assert.deepEqual(pendingRows(null, null, { ...news, newSongs: 0, newReplies: 0 }), []);
+  assert.equal(songCount(news), 3);
+  assert.equal(songCount(null), 0);
+  assert.equal(badgeLabel(1, 'songs'), '1 novedad en la playlist');
+  assert.equal(badgeLabel(3, 'songs'), '3 novedades en la playlist');
+});
+
+/** world() with canned responses for the requested database functions. */
+function songClient(rpc, options) {
+  const client = world(options);
+  const original = client.rpc;
+  client.rpc = async (name, args) => {
+    if (!(name in rpc)) return original(name, args);
+    client.log.push({ table: `rpc:${name}`, op: 'rpc', payload: args, filters: [] });
+    return rpc[name];
+  };
+  return client;
+}
+const rpcCalls = (client) => client.log.filter((q) => q.op === 'rpc').map((q) => [q.table, q.payload]);
+
+test('repo: reacciones, comentarios, escuchas y visitas van por funciones de la base en el espacio activo', async () => {
+  const client = songClient({
+    song_responses: { data: { feedback: [], heard: ['d'] }, error: null },
+    playlist_news: { data: { new_songs: 2, new_replies: 1, checked_at: '2026-12-28T10:00:00Z' }, error: null },
+  });
+  const repo = await SupabaseRepo.create();
+  assert.deepEqual(await repo.songResponses([]), { feedback: [], heard: [] }, 'sin canciones no se consulta');
+  assert.deepEqual(await repo.songResponses(['d']), { feedback: [], heard: ['d'] });
+  assert.deepEqual(await repo.playlistNews(), { newSongs: 2, newReplies: 1, checkedAt: '2026-12-28T10:00:00Z' });
+  const song = { spaceId: B, source: 'note', id: 'n' };
+  await repo.setSongReaction(song, 'beso');
+  await repo.setSongComment(song, null);
+  await repo.markSongHeard(song);
+  await repo.markPlaylistSeen(B, '2026-12-28T10:00:00Z');
+  assert.deepEqual(rpcCalls(client).filter(([name]) => /song|playlist/.test(name)), [
+    ['rpc:song_responses', { p_space: B, p_songs: ['d'] }],
+    ['rpc:playlist_news', { p_space: B }],
+    ['rpc:set_song_reaction', { p_space: B, p_source: 'note', p_song: 'n', p_reaction: 'beso' }],
+    ['rpc:set_song_comment', { p_space: B, p_source: 'note', p_song: 'n', p_comment: null }],
+    ['rpc:mark_song_heard', { p_space: B, p_source: 'note', p_song: 'n' }],
+    ['rpc:mark_playlist_seen', { p_space: B, p_until: '2026-12-28T10:00:00Z' }],
+  ]);
+  assert.deepEqual(writes(client), [], 'nada escribe las tablas por su cuenta');
+});
+
+test('repo: si las lecturas nuevas fallan (p. ej. sin la migración) no se lanza nada', async () => {
+  const missing = { data: null, error: { code: 'PGRST202', message: 'no existe' } };
+  songClient({ song_responses: missing, playlist_news: missing, mark_song_heard: missing });
+  const repo = await SupabaseRepo.create();
+  assert.equal(await repo.songResponses(['d']), null);
+  assert.equal(await repo.playlistNews(), null);
+  await repo.markSongHeard({ spaceId: B, source: 'dedication', id: 'd' });
+});
+
+test('repo: en pausa o en otro espacio no se reacciona ni se anota la escucha', async () => {
+  const client = world({ pauses: [{ space_id: B, user_id: 'bea' }] });
+  const repo = await SupabaseRepo.create();
+  const song = { spaceId: B, source: 'dedication', id: 'd' };
+  await assert.rejects(repo.setSongReaction(song, 'beso'), (e) => e.userMessage === PAUSED_SPACE);
+  await assert.rejects(repo.setSongComment(song, 'x'), (e) => e.userMessage === PAUSED_SPACE);
+  await assert.rejects(repo.setSongReaction({ ...song, spaceId: A }, 'beso'), (e) => e.userMessage === STALE_SPACE);
+  await repo.markSongHeard(song);
+  await repo.markSongHeard({ ...song, spaceId: A });
+  assert.deepEqual(rpcCalls(client).filter(([name]) => /song/.test(name)), []);
+});
+
+test('acción: las respuestas se validan antes de tocar el repositorio y escuchar no repinta', async () => {
+  const calls = [];
+  const log = (name) => async (...args) => { calls.push([name, ...args]); };
+  globalThis.fake = { repo: { setSongReaction: log('reaction'), setSongComment: log('comment'), markSongHeard: log('heard'), markPlaylistSeen: log('seen') }, revalidated: [] };
+  const song = { spaceId: SPACE_ID, source: 'dedication', id: SONG_ID };
+  assert.equal((await setSongReactionAction(song, 'otra')).ok, false);
+  assert.equal((await setSongReactionAction({ ...song, id: 'x' }, 'beso')).ok, false);
+  assert.match((await setSongCommentAction(song, 'x'.repeat(141))).error, /140 caracteres/);
+  assert.equal((await markPlaylistSeenAction(SPACE_ID, 'ayer')).ok, false);
+  await markSongHeardAction({ spaceId: 'x' });
+  assert.deepEqual(calls, []);
+
+  await markSongHeardAction(song);
+  assert.deepEqual(globalThis.fake.revalidated, [], 'escuchar no repinta: el reproductor no se toca');
+  assert.equal((await setSongReactionAction(song, null)).ok, true);
+  assert.equal((await setSongCommentAction(song, '  Linda  ')).ok, true);
+  assert.equal((await markPlaylistSeenAction(SPACE_ID, '2026-12-28T10:00:00.123456+00:00')).ok, true);
+  assert.deepEqual(calls, [['heard', song], ['reaction', song, null], ['comment', song, 'Linda'], ['seen', SPACE_ID, '2026-12-28T10:00:00.123456+00:00']]);
+  assert.equal(globalThis.fake.revalidated.length, 3);
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('vista previa: lo de antes no es pendiente; una canción y una respuesta nuevas sí, hasta visitar', async () => {
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const seen = async (repo) => { const n = await repo.playlistNews(); return [n.newSongs, n.newReplies]; };
+  assert.deepEqual(await seen(ivan), [0, 0]);
+  const laura = await previewAs('laura');
+  assert.deepEqual(await seen(laura), [0, 0]);
+
+  await tick();
+  const { id } = await laura.createDedication({ spaceId, musicUrl: PL_YT, message: null });
+  assert.deepEqual(await seen(laura), [0, 0], 'lo propio no es pendiente');
+  await previewAs('ivan');
+  assert.deepEqual(await seen(ivan), [1, 0]);
+  await ivan.markPlaylistSeen(spaceId, (await ivan.playlistNews()).checkedAt);
+  assert.deepEqual(await seen(ivan), [0, 0]);
+
+  const song = { spaceId, source: 'dedication', id };
+  await tick();
+  await ivan.markSongHeard(song);
+  await previewAs('laura');
+  assert.deepEqual(await seen(laura), [0, 0], 'escuchar no es responder');
+  assert.deepEqual((await laura.songResponses([id])).heard, [id]);
+  await previewAs('ivan');
+  assert.deepEqual((await ivan.songResponses([id])).heard, [], 'solo quien la puso ve que se escuchó');
+  await ivan.setSongReaction(song, 'beso');
+  await ivan.setSongComment(song, 'Linda');
+  await previewAs('laura');
+  assert.deepEqual(await seen(laura), [0, 1], 'una canción con respuestas cuenta una vez');
+  assert.deepEqual((await laura.songResponses([id])).feedback.map((f) => [f.reaction, f.comment]), [['beso', 'Linda']]);
+  await previewAs('ivan');
+  await ivan.setSongReaction(song, null);
+  await ivan.setSongComment(song, null);
+  assert.deepEqual((await ivan.songResponses([id])).feedback, []);
+});
+
+test('vista previa: de una notica sin abrir no se lee, escribe ni cuenta nada', async () => {
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const entry = (await ivan.listPlaylist()).entries.find((e) => e.source === 'note');
+  const song = { spaceId, source: 'note', id: entry.id };
+  await tick();
+  await ivan.setSongComment(song, 'Escúchala');
+
+  const laura = await previewAs('laura');
+  await assert.rejects(laura.setSongReaction(song, 'beso'), said(/ya no está en la playlist/));
+  await laura.markSongHeard(song);
+  assert.deepEqual(await laura.songResponses([entry.id]), { feedback: [], heard: [] });
+
+  await laura.markRead(entry.id);
+  assert.deepEqual((await laura.songResponses([entry.id])).feedback.map((f) => f.comment), ['Escúchala']);
+  assert.equal((await laura.playlistNews()).newSongs, 0, 'la canción de una notica no cuenta como nueva');
+  await laura.markSongHeard(song);
+  await previewAs('ivan');
+  assert.deepEqual((await ivan.songResponses([entry.id])).heard, [entry.id]);
+  // Without shared read receipts, listening does not reveal that the note was opened.
+  await previewAs('laura');
+  await laura.setShareReads(false);
+  await previewAs('ivan');
+  assert.deepEqual((await ivan.songResponses([entry.id])).heard, []);
+
+  // A changed link hides old feedback from both, but its author still downloads it.
+  await previewAs('laura');
+  await laura.setSongComment(song, 'Me gustó');
+  await previewAs('ivan');
+  await ivan.editNote({ spaceId, id: entry.id, content: 'Otra canción', musicUrl: PL_YT });
+  assert.deepEqual((await ivan.songResponses([entry.id])).feedback, []);
+  assert.deepEqual((await ivan.exportData()).song_feedback.map((f) => f.comment), ['Escúchala']);
+  await previewAs('laura');
+  assert.deepEqual((await laura.exportData()).song_feedback.map((f) => f.comment), ['Me gustó']);
 });

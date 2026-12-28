@@ -12,7 +12,7 @@ import { startOfDayInBogota } from "../time";
 import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  PlaylistEntry, PlaylistPage, ReactionKind, SealedNote, UploadFile, Viewer, Voucher, VoucherInput,
+  PlaylistEntry, PlaylistNews, PlaylistPage, PlaylistSource, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   Commitment, CommitmentEdit, CommitmentInput, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -44,6 +44,7 @@ const emptySpace = (id: string, members: string[], paired: boolean): PSpace =>
   ({ id, members, paired, pauses: new Set(), hidden: new Set(), deletion: null });
 type PInvitation = { code: string; spaceId: string; createdBy: string; expiresAt: number; used: boolean; revoked: boolean };
 type InSpace = { spaceId: string };
+type PSong = InSpace & { userId: string; source: PlaylistSource; songId: string; musicUrl: string };
 type Store = {
   version: number;
   spaces: PSpace[];
@@ -67,6 +68,13 @@ type Store = {
   vouchers: (Voucher & InSpace)[];
   announcements: (Announcement & { userId: string; createdAt: string; seenAt: string | null })[];
   dedications: (InSpace & { id: string; authorId: string; musicUrl: string; message: string | null; createdAt: string })[];
+  /** Like song_feedback and song_listens: one row per person and song, with the link it refers to. */
+  songFeedback: (PSong & { reaction: ReactionKind | null; reactedAt: string | null; comment: string | null; commentedAt: string | null })[];
+  songListens: PSong[];
+  /** "space:person" -> how far they have seen the playlist (playlist_visits). */
+  playlistVisits: Map<string, string>;
+  /** Anything older than this is never pending (playlist_news_baseline). */
+  newsSince: string;
   commitments: (Commitment & InSpace)[];
   cards: (ProfileCard & InSpace)[];
 };
@@ -99,6 +107,8 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
     version: Date.now(), spaces: [emptySpace(SPACE_ID, [I, L], true)], accountDeletions: new Map(), invitations: [],
     notes: [], reads: new Map(), favs: new Set(), reactions: new Map(),
     attachments: [], nudges: [], memories: [], plans: [], vouchers: [], dedications: [], announcements: [], commitments: [], cards: [],
+    // Seed content predates the feature: it never shows as pending.
+    songFeedback: [], songListens: [], playlistVisits: new Map(), newsSince: new Date().toISOString(),
     prefs: {
       [I]: { ...defaults, thinkingOfYou: false },
       [L]: { ...defaults, thinkingOfYou: true },
@@ -670,6 +680,8 @@ export class PreviewRepo implements Repo {
     const s = store();
     s.notes.splice(s.notes.indexOf(n), 1);
     s.attachments = s.attachments.filter((a) => a.noteId !== id);
+    s.songFeedback = s.songFeedback.filter((f) => f.songId !== id);
+    s.songListens = s.songListens.filter((l) => l.songId !== id);
     this.touch();
   }
 
@@ -996,7 +1008,125 @@ export class PreviewRepo implements Repo {
     const i = s.dedications.findIndex((d) => d.id === id && d.spaceId === spaceId && d.authorId === me);
     if (i < 0) throw new RepoError("not found", "Esa canción no es tuya o ya no existe.");
     s.dedications.splice(i, 1);
+    // Mirrors the database cascade.
+    s.songFeedback = s.songFeedback.filter((f) => f.songId !== id);
+    s.songListens = s.songListens.filter((l) => l.songId !== id);
     this.touch();
+  }
+
+  // ------------------------------------- Reactions, listens and news: same rules as the database
+
+  /** The song, only if the viewer can see it in that space (like song_for_viewer). */
+  private songFor(me: string, spaceId: string, source: PlaylistSource, id: string): { authorId: string; musicUrl: string } | null {
+    const s = store();
+    if (source === "dedication") return s.dedications.find((d) => d.id === id && d.spaceId === spaceId) ?? null;
+    const note = s.notes.filter((n) => n.id === id && n.spaceId === spaceId);
+    return notePlaylistEntries(note, me, this.openedBy(me))[0] ?? null;
+  }
+
+  private openedBy(me: string) {
+    return new Set(store().notes.filter((n) => store().reads.has(`${n.id}:${me}`)).map((n) => n.id));
+  }
+
+  /** What RLS would allow reading: visible songs, for the link they have today. */
+  private visibleFeedback(me: string, spaceId: string) {
+    return store().songFeedback.filter((f) => f.spaceId === spaceId && this.songFor(me, spaceId, f.source, f.songId)?.musicUrl === f.musicUrl);
+  }
+
+  /** Like heard_songs(): for note songs, both people must share their read receipts. */
+  private heardBy(me: string, spaceId: string, ids: ReadonlySet<string>) {
+    const { songListens, profiles, reads } = store();
+    const heard = songListens.filter((l) => {
+      if (l.spaceId !== spaceId || l.userId === me || !ids.has(l.songId)) return false;
+      const song = this.songFor(me, spaceId, l.source, l.songId);
+      if (!song || song.authorId !== me) return false;
+      if (l.source === "dedication") return true;
+      return song.musicUrl === l.musicUrl && Boolean(reads.get(`${l.songId}:${l.userId}`)?.shared) && profiles[l.userId].shareReads && profiles[me].shareReads;
+    });
+    return [...new Set(heard.map((l) => l.songId))];
+  }
+
+  async songResponses(songIds: string[]): Promise<SongResponses> {
+    const { me, spaceId } = await this.ctx();
+    const ids = new Set(songIds);
+    return {
+      feedback: this.visibleFeedback(me, spaceId).filter((f) => ids.has(f.songId))
+        .map((f) => ({ source: f.source, songId: f.songId, userId: f.userId, reaction: f.reaction, comment: f.comment })),
+      heard: this.heardBy(me, spaceId, ids),
+    };
+  }
+
+  /** Like write_song_feedback(): changes one of the two without overwriting the other. */
+  private async writeSongFeedback(target: SongTarget, patch: { reaction: ReactionKind | null } | { comment: string | null }) {
+    const { me, spaceId } = await this.ctx(target.spaceId);
+    const song = this.songFor(me, spaceId, target.source, target.id);
+    if (!song) throw new RepoError("not found", "Esa canción ya no está en la playlist.");
+    await this.write();
+    const s = store();
+    const i = s.songFeedback.findIndex((f) => f.userId === me && f.source === target.source && f.songId === target.id);
+    // Feedback about a link the note no longer has is not carried over.
+    const kept = i >= 0 && s.songFeedback[i].musicUrl === song.musicUrl ? s.songFeedback[i] : null;
+    const next = {
+      spaceId, userId: me, source: target.source, songId: target.id, musicUrl: song.musicUrl,
+      reaction: kept?.reaction ?? null, reactedAt: kept?.reactedAt ?? null, comment: kept?.comment ?? null, commentedAt: kept?.commentedAt ?? null,
+    };
+    const now = new Date().toISOString();
+    if ("reaction" in patch && patch.reaction !== next.reaction) {
+      next.reaction = patch.reaction;
+      next.reactedAt = patch.reaction && now;
+    }
+    if ("comment" in patch && patch.comment !== next.comment) {
+      next.comment = patch.comment;
+      next.commentedAt = patch.comment && now;
+    }
+    if (i >= 0) s.songFeedback.splice(i, 1);
+    if (next.reaction || next.comment) s.songFeedback.push(next);
+    this.touch();
+  }
+
+  async setSongReaction(song: SongTarget, reaction: ReactionKind | null) {
+    await this.writeSongFeedback(song, { reaction });
+  }
+
+  async setSongComment(song: SongTarget, comment: string | null) {
+    await this.writeSongFeedback(song, { comment });
+  }
+
+  async markSongHeard(target: SongTarget) {
+    const { me, spaceId, viewer } = await this.ctx();
+    if (spaceId !== target.spaceId || viewer.space.paused) return;
+    const song = this.songFor(me, spaceId, target.source, target.id);
+    if (!song || song.authorId === me) return;
+    const s = store();
+    const listen = s.songListens.find((l) => l.userId === me && l.source === target.source && l.songId === target.id);
+    if (listen?.musicUrl === song.musicUrl) return;
+    if (listen) listen.musicUrl = song.musicUrl;
+    else s.songListens.push({ spaceId, userId: me, source: target.source, songId: target.id, musicUrl: song.musicUrl });
+    this.touch();
+  }
+
+  async playlistNews(): Promise<PlaylistNews> {
+    const { me, spaceId } = await this.ctx();
+    const s = store();
+    const checkedAt = new Date().toISOString();
+    const visit = s.playlistVisits.get(`${spaceId}:${me}`);
+    const since = visit && visit > s.newsSince ? visit : s.newsSince;
+    const isNew = (at: string | null) => Boolean(at && at > since);
+    return {
+      newSongs: s.dedications.filter((d) => d.spaceId === spaceId && d.authorId !== me && isNew(d.createdAt)).length,
+      newReplies: this.visibleFeedback(me, spaceId).filter((f) => f.userId !== me && (isNew(f.reactedAt) || isNew(f.commentedAt))
+        && this.songFor(me, spaceId, f.source, f.songId)?.authorId === me).length,
+      checkedAt,
+    };
+  }
+
+  async markPlaylistSeen(spaceId: string, until: string) {
+    const { me } = await this.ctx(spaceId);
+    const now = new Date().toISOString();
+    const key = `${spaceId}:${me}`;
+    const seen = new Date(until).toISOString();
+    const previous = store().playlistVisits.get(key) ?? "";
+    store().playlistVisits.set(key, [previous, seen < now ? seen : now].sort().at(-1)!);
   }
 
   async exportData() {
@@ -1025,6 +1155,9 @@ export class PreviewRepo implements Repo {
       dedications: s.dedications.filter((d) => d.spaceId === spaceId && d.authorId === me),
       commitments: s.commitments.filter((c) => c.spaceId === spaceId && (c.proposedBy === me || c.signedBy === me)),
       profile_cards: s.cards.filter((c) => c.spaceId === spaceId && c.userId === me),
+      song_feedback: s.songFeedback.filter((f) => f.spaceId === spaceId && f.userId === me),
+      song_listens: s.songListens.filter((l) => l.spaceId === spaceId && l.userId === me),
+      playlist_visits: s.playlistVisits.has(`${spaceId}:${me}`) ? [{ space_id: spaceId, user_id: me, seen_at: s.playlistVisits.get(`${spaceId}:${me}`) }] : [],
       notification_preferences: s.prefs[me],
     };
   }

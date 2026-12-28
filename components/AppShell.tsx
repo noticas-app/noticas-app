@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { feel } from "@/lib/feel";
-import { freshest, type BadgeReading } from "@/lib/pending";
-import { CornersSheet, cornersFor, isCurrentCorner, isInCorners } from "./CornersSheet";
+import { freshest, type BadgeKind, type BadgeReading, type Badges } from "@/lib/pending";
+import { CornersSheet, cornerBadges, cornersFor, isCurrentCorner, isInCorners } from "./CornersSheet";
 import { IconHome, IconNotes, IconPen, IconProfile, IconSpark } from "./icons";
 import { LinkPending } from "./LinkPending";
 import { Wordmark } from "./Logo";
@@ -60,10 +60,10 @@ function Scribble({ className = "" }: { className?: string }) {
   );
 }
 
-export function AppShell({ children, preview, switcher, vales, badge }: {
+export function AppShell({ children, preview, switcher, vales, badges }: {
   children: React.ReactNode; preview: boolean; switcher: React.ReactNode; vales: boolean;
-  /** Compromisos que esperan algo de quien mira, según el layout. */
-  badge: BadgeReading;
+  /** What is waiting for the viewer (commitments and playlist), as read by the layout. */
+  badges: Badges;
 }) {
   const pathname = usePathname();
   const writing = pathname.startsWith("/escribir");
@@ -73,9 +73,12 @@ export function AppShell({ children, preview, switcher, vales, badge }: {
   const cornersId = useId();
   const cornersHeadingId = useId();
   const inCorners = isInCorners(pathname);
-  const [reported, setReported] = useState<BadgeReading | null>(null);
-  const report = useCallback((r: BadgeReading) => setReported((prev) => (prev && prev.at >= r.at ? prev : r)), []);
-  const pending = freshest(badge, reported).count;
+  const [reported, setReported] = useState<Partial<Badges>>({});
+  const report = useCallback((kind: BadgeKind, r: BadgeReading) => setReported((prev) => ((prev[kind]?.at ?? -Infinity) >= r.at ? prev : { ...prev, [kind]: r })), []);
+  const pending = {
+    commitments: freshest(badges.commitments, reported.commitments ?? null).count,
+    songs: freshest(badges.songs, reported.songs ?? null).count,
+  };
   // Safari no enfoca los botones al tocarlos: el foco se devuelve a mano.
   const closeCorners = () => {
     setCornersOpen(false);
@@ -103,10 +106,10 @@ export function AppShell({ children, preview, switcher, vales, badge }: {
             <li className="mt-3 mb-2">
               <div className="flex items-center gap-2 px-3 pb-1">
                 <p id={cornersHeadingId} className="text-[0.8rem] text-ink-soft">Rincones</p>
-                <PendingBadge count={pending} />
+                <PendingBadge {...pending} />
               </div>
               <ul className="flex flex-col gap-1" aria-labelledby={cornersHeadingId}>
-                {cornersFor(vales).map(({ href, label, Icon }) => <SideItem key={href} href={href} label={label} Icon={Icon} active={isCurrentCorner(pathname, href)} badge={href === "/compromisos" ? pending : 0} />)}
+                {cornersFor(vales).map(({ href, label, Icon }) => <SideItem key={href} href={href} label={label} Icon={Icon} active={isCurrentCorner(pathname, href)} badges={cornerBadges(href, pending)} />)}
               </ul>
             </li>
             <SideItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
@@ -157,7 +160,7 @@ export function AppShell({ children, preview, switcher, vales, badge }: {
                 data-testid="corners-open"
               >
                 <TabContent label="Rincones" Icon={IconSpark} active={inCorners} />
-                <PendingBadge count={pending} className="absolute left-1/2 top-0.5 ml-1.5" />
+                <PendingBadge {...pending} className="absolute left-1/2 top-0.5 ml-1.5" />
               </button>
             </li>
             <NavItem {...PROFILE} active={isActive(pathname, PROFILE.href)} />
@@ -172,7 +175,7 @@ export function AppShell({ children, preview, switcher, vales, badge }: {
   );
 }
 
-function SideItem({ href, label, Icon, active, badge = 0 }: Destination & { active: boolean; badge?: number }) {
+function SideItem({ href, label, Icon, active, badges }: Destination & { active: boolean; badges?: Partial<Record<BadgeKind, number>> }) {
   return (
     <li>
       <Link
@@ -185,7 +188,7 @@ function SideItem({ href, label, Icon, active, badge = 0 }: Destination & { acti
           {label}
           {active && <Scribble className="absolute -bottom-2 left-0" />}
         </span>
-        <PendingBadge count={badge} className="ml-auto" />
+        <PendingBadge {...badges} className="ml-auto" />
       </Link>
     </li>
   );

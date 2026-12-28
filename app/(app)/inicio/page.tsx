@@ -10,7 +10,7 @@ import { SyncPending } from "@/components/PendingBadge";
 import { PendingCard } from "@/components/PendingCard";
 import { NoteCard, SealedCard } from "@/components/paper";
 import { getRepo } from "@/lib/data";
-import { commitmentCount, pendingRows } from "@/lib/pending";
+import { commitmentCount, pendingRows, songCount } from "@/lib/pending";
 import { getPending } from "@/lib/pending-server";
 import { ambientAt } from "@/lib/sensory";
 import { getSensory } from "@/lib/sensory-server";
@@ -82,8 +82,9 @@ export default async function HomePage() {
         {viewer.partner && !viewer.space.paused && <div><NudgeButton spaceId={viewer.spaceId} partnerName={partner} /></div>}
       </header>
 
-      <PendingCard rows={pendingRows(waiting.notes, waiting.commitments)} />
+      <PendingCard rows={pendingRows(waiting.notes, waiting.commitments, waiting.songs)} />
       {waiting.commitments && <SyncPending count={commitmentCount(waiting.commitments)} at={waiting.at} />}
+      {waiting.songs && <SyncPending kind="songs" count={songCount(waiting.songs)} at={waiting.at} />}
 
       {!viewer.partner && (
         <section className="paper paper-crema mt-10 flex max-w-prose flex-col gap-4 p-6" data-testid="no-partner">

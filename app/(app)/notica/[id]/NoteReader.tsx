@@ -220,6 +220,7 @@ export function NoteReader({
               tape={firstOpen}
               musicUrl={note.musicUrl}
               linkPreview={linkPreview}
+              listen={!mine && !paused ? { spaceId, source: "note", id: note.id } : undefined}
               images={note.attachments}
             />
           </motion.div>

@@ -286,6 +286,18 @@ export type Announcement = {
 
 export type DedicationInput = { spaceId: string; musicUrl: string; message: string | null };
 
+/** A song of the playlist of the space that was on screen. */
+export type SongTarget = { spaceId: string; source: PlaylistSource; id: string };
+/** What a person left on a song: a reaction, a short comment or both. */
+export type SongFeedback = { source: PlaylistSource; songId: string; userId: string; reaction: ReactionKind | null; comment: string | null };
+/** `heard` lists the viewer's songs that the partner has already played. */
+export type SongResponses = { feedback: SongFeedback[]; heard: string[] };
+/**
+ * What is new in the playlist since the last visit. `checkedAt` is the time of this
+ * reading, set by the database: that is how far it gets marked as seen.
+ */
+export type PlaylistNews = { newSongs: number; newReplies: number; checkedAt: string };
+
 /**
  * Un compromiso de la pareja. Con `signedAt` está sellado: nadie lo cambia ni lo
  * borra. `proposedBy` y `signedBy` quedan nulos si esa cuenta se borra; los

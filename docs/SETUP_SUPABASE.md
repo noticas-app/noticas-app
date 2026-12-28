@@ -41,6 +41,7 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 11. `supabase/migrations/20261224000001_nosotros.sql`
 12. `supabase/migrations/20261224000002_aviso_confirmacion.sql`
 13. `supabase/migrations/20261224000003_nosotros_campos.sql`
+14. `supabase/migrations/20261228000000_canciones_reacciones.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -58,6 +59,7 @@ En este orden:
 1. sexies. Ejecuta `20261224000000_compromisos.sql` y **después** `20261224000001_nosotros.sql` (la segunda depende de la primera), **antes** de publicar la versión con «Compromisos» y «Nosotros»: sin ellas `/compromisos` y `/nosotros` no cargan. Son solo aditivas (dos tablas nuevas y sus funciones; redefinen `export_my_data` sin quitar nada de lo que ya devolvía) y no tocan ninguna fila, tabla ni política existente. La versión anterior de la app sigue funcionando con la base ya migrada. Cada archivo va dentro de `begin; … commit;`: si algo falla a mitad, no queda nada aplicado; pégalo entero.
 1. septies. Ejecuta `20261224000002_aviso_confirmacion.sql` **antes** de publicar la versión con el aviso en dos pasos: la app lee las tres columnas nuevas y sin ellas no muestra ningún aviso (deja un error en el registro del servidor). Es solo aditiva (columnas opcionales en `announcements`) y no cambia los avisos ya creados ni los permisos.
 1. octies. Ejecuta `20261224000003_nosotros_campos.sql` **antes** de publicar la versión con los apartados nuevos de «Nosotros»: sin ella la ficha abre, pero guardar cualquiera de esos campos falla. Solo redefine `is_valid_card_fields` con 14 claves más; no toca datos, tablas, políticas ni permisos, y las fichas ya guardadas siguen siendo válidas. La versión anterior de la app sigue funcionando con la base ya migrada.
+1. nonies. Ejecuta `20261228000000_canciones_reacciones.sql` **justo antes** de publicar la versión con las respuestas a las canciones: sin ella la playlist abre como antes, sin reacciones, comentarios ni pendientes. Es solo aditiva (cuatro tablas nuevas y sus funciones; redefine `export_my_data` sin quitar nada de lo que ya devolvía) y no toca ninguna fila, tabla ni política existente. Lo anterior a su ejecución no aparece como pendiente; una canción dedicada entre la migración y la publicación sí. La versión anterior de la app sigue funcionando con la base ya migrada. Va dentro de `begin; … commit;`: pégalo entero.
 2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
 3. Publica el código nuevo. `vercel.json` registra la purga diaria.
 4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).

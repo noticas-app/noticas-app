@@ -1,7 +1,11 @@
 import Link from "next/link";
 import type { PendingRow } from "@/lib/pending";
-import { IconNotes, IconPact } from "./icons";
+import { IconMusic, IconNotes, IconPact } from "./icons";
 import { LinkPending } from "./LinkPending";
+
+const ICON: Record<PendingRow["kind"], typeof IconNotes> = {
+  notes: IconNotes, sign: IconPact, review: IconPact, songs: IconMusic, replies: IconMusic,
+};
 
 /** «Tienes pendiente»: una fila por tipo, con enlace directo. Sin nada pendiente, no se pinta. */
 export function PendingCard({ rows }: { rows: PendingRow[] }) {
@@ -11,7 +15,7 @@ export function PendingCard({ rows }: { rows: PendingRow[] }) {
       <h2 id="pendiente" className="text-[1.2rem] font-[450]">Tienes pendiente</h2>
       <ul className="mt-1 flex flex-col divide-y divide-dashed divide-ink/20">
         {rows.map(({ kind, text, href }) => {
-          const Icon = kind === "notes" ? IconNotes : IconPact;
+          const Icon = ICON[kind];
           return (
             <li key={kind}>
               <Link href={href} className="press flex min-h-12 items-center gap-3 py-2" data-testid={`pending-${kind}`}>

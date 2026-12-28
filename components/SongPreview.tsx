@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import { useEffect, useId, useRef, useState, type Ref } from "react";
+import { markSongHeardAction } from "@/app/actions";
 import { SONG_PROVIDER_NAME, type Song, type SongMeta } from "@/lib/song";
+import type { SongTarget } from "@/lib/types";
 import { IconClose, IconMusic, IconPlay, IconSpotify, IconTikTok, IconYouTube } from "./icons";
 
 /*
@@ -69,7 +71,11 @@ function matching(meta: SongMeta | null, song: Song) {
  * <iframe> no depende de ellos: si la persona toca «Reproducir» antes de que
  * lleguen, el reproductor no se destruye ni se reinicia.
  */
-export function SongPreview({ url, song, meta, className = "mt-6" }: { url: string; song: Song; meta: Promise<SongMeta | null>; className?: string }) {
+export function SongPreview({ url, song, meta, className = "mt-6", listen }: {
+  url: string; song: Song; meta: Promise<SongMeta | null>; className?: string;
+  /** Set when the song is the partner's: tapping play records that it was heard. */
+  listen?: SongTarget;
+}) {
   const [resolved, setResolved] = useState<SongMeta | null>(null);
   useEffect(() => {
     let live = true;
@@ -92,7 +98,10 @@ export function SongPreview({ url, song, meta, className = "mt-6" }: { url: stri
   const toggle = (next: boolean) => {
     moveFocus.current = true;
     setPlaying(next);
-    if (next) window.dispatchEvent(new CustomEvent(PLAY_EVENT, { detail: playerId }));
+    if (!next) return;
+    window.dispatchEvent(new CustomEvent(PLAY_EVENT, { detail: playerId }));
+    // Fire and forget: the player does not depend on this.
+    if (listen) void markSongHeardAction(listen).catch(() => {});
   };
   // Si otro reproductor de la página arranca, este se cierra sin mover el foco.
   useEffect(() => {

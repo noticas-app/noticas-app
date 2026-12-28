@@ -11,7 +11,7 @@ import { isPushEndpoint } from "@/lib/push-endpoint";
 import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { cleanSignaturePath, commitmentChangeSchema, commitmentEditSchema, commitmentSchema, commitmentSignSchema, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, profileCardSchema, reactionSchema, sniffImage, voucherSchema } from "@/lib/validation";
+import { cleanSignaturePath, commitmentChangeSchema, commitmentEditSchema, commitmentSchema, commitmentSignSchema, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, profileCardSchema, reactionSchema, sniffImage, songCommentSchema, songTargetSchema, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
 import type { Invitation, UploadFile } from "@/lib/types";
 
@@ -148,6 +148,53 @@ export async function dedicateSongAction(input: unknown): Promise<ActionResult<{
 
 export async function deleteDedicationAction(id: string) {
   return run(async () => { await (await getRepo()).deleteDedication(uuid.parse(id)); return {}; });
+}
+
+async function limitSongResponses() {
+  if (!rateLimit(await clientKey("respuesta"), 300, 60 * 60 * 1000)) throw new RepoError("rate", "Demasiados cambios seguidos. Intenta en un rato.");
+}
+
+export async function setSongReactionAction(song: unknown, reaction: string | null) {
+  return run(async () => {
+    const target = songTargetSchema.parse(song);
+    const next = reactionSchema.parse(reaction);
+    await limitSongResponses();
+    await (await getRepo()).setSongReaction(target, next);
+    return {};
+  }, "No pudimos guardar tu reacción. Inténtalo nuevamente.");
+}
+
+/** An empty or null value removes the comment. */
+export async function setSongCommentAction(song: unknown, comment: string | null) {
+  return run(async () => {
+    const target = songTargetSchema.parse(song);
+    const next = songCommentSchema.parse(comment);
+    await limitSongResponses();
+    await (await getRepo()).setSongComment(target, next);
+    return {};
+  }, "No pudimos guardar tu comentario. Lo que escribiste sigue aquí, inténtalo nuevamente.");
+}
+
+/**
+ * Play was tapped. Nothing is revalidated (the player is not interrupted) and no
+ * error is reported: it is a detail, not something the person asked to save.
+ */
+export async function markSongHeardAction(song: unknown): Promise<void> {
+  const target = songTargetSchema.safeParse(song);
+  if (!target.success) return;
+  try {
+    await (await getRepo()).markSongHeard(target.data);
+  } catch (e) {
+    console.error("[noticas] action error", (e as Error)?.name ?? "unknown");
+  }
+}
+
+/** The playlist was seen: whatever was pending up to `checkedAt` no longer is. */
+export async function markPlaylistSeenAction(spaceId: string, checkedAt: string) {
+  return run(async () => {
+    await (await getRepo()).markPlaylistSeen(uuid.parse(spaceId), z.iso.datetime({ offset: true }).parse(checkedAt));
+    return {};
+  });
 }
 
 // ------------------------------------------------------- Compromisos

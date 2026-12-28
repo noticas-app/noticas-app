@@ -6,6 +6,7 @@ import { IconArchive, IconClose, IconMemories, IconMusic, IconPact, IconPin, Ico
 import { IlluBox, IlluCamera, IlluPact, IlluPencilNote, IlluRecord, IlluTicket, IlluTwo } from "./illustrations";
 import { LinkPending } from "./LinkPending";
 import { PendingBadge } from "./PendingBadge";
+import type { BadgeKind } from "@/lib/pending";
 
 /** Los rincones de Noticas: la hoja del móvil usa la ilustración y la columna de escritorio, el icono. */
 const CORNERS = [
@@ -17,6 +18,12 @@ const CORNERS = [
   { href: "/recuerdos", label: "Recuerdos", Art: IlluCamera, Icon: IconMemories },
   { href: "/guardadas", label: "Guardadas", Art: IlluBox, Icon: IconPin },
 ] as const;
+
+/** Which counts belong to each corner. */
+export function cornerBadges(href: string, pending: Record<BadgeKind, number>): Partial<Record<BadgeKind, number>> {
+  if (href === "/compromisos") return { commitments: pending.commitments };
+  return href === "/playlist" ? { songs: pending.songs } : {};
+}
 
 export function cornersFor(vales: boolean) {
   return CORNERS.filter((c) => vales || c.href !== "/vales");
@@ -31,7 +38,7 @@ export function isInCorners(pathname: string) {
 }
 
 /** Hoja inferior para saltar a un rincón sin salir antes de la pantalla actual. */
-export function CornersSheet({ id, pathname, vales, pending, onClose }: { id: string; pathname: string; vales: boolean; pending: number; onClose: () => void }) {
+export function CornersSheet({ id, pathname, vales, pending, onClose }: { id: string; pathname: string; vales: boolean; pending: Record<BadgeKind, number>; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const openedAt = useRef(pathname);
   const titleId = useId();
@@ -87,7 +94,7 @@ export function CornersSheet({ id, pathname, vales, pending, onClose }: { id: st
                 >
                   <span className="grid w-13 shrink-0 place-items-center"><Art size={42} /></span>
                   <span>{label}</span>
-                  {href === "/compromisos" && <PendingBadge count={pending} className="ml-auto mr-1" />}
+                  <PendingBadge {...cornerBadges(href, pending)} className="ml-auto mr-1" />
                   <LinkPending />
                 </Link>
               </li>

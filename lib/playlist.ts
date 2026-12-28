@@ -1,5 +1,5 @@
 import { parseSong, type Song } from "./song";
-import type { PlaylistEntry, PlaylistPage } from "./types";
+import { REACTIONS, type PlaylistEntry, type PlaylistNews, type PlaylistPage, type ReactionKind, type SongFeedback, type SongResponses } from "./types";
 
 /**
  * «Nuestra playlist»: las reglas de qué canciones salen y cómo se juntan. Es la
@@ -17,6 +17,8 @@ export const PLAYLIST_MAX = 500;
 export const PLAYLIST_FETCH_MAX = 1000;
 /** Largo máximo del mensaje de una dedicatoria y de lo que se muestra de una notica. */
 export const DEDICATION_MESSAGE_MAX = 140;
+/** Maximum length of a song comment (same as the database). */
+export const SONG_COMMENT_MAX = 140;
 
 /**
  * Cuántas canciones mostrar: el valor que pide la página (`?mostrar=`), entero y
@@ -169,4 +171,31 @@ export function playlistFromRows(rows: PlaylistRow[] | null | undefined, limit =
   }
   songs.sort(newestFirst);
   return { entries: songs.slice(0, size), more: songs.length > size || list.length >= playlistFetchSize(size) };
+}
+
+const record = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+
+/** The `song_responses()` result, dropping malformed entries. Null if it cannot be understood. */
+export function songResponsesFromJson(data: unknown): SongResponses | null {
+  const body = record(data);
+  if (!body || !Array.isArray(body.feedback) || !Array.isArray(body.heard)) return null;
+  const feedback: SongFeedback[] = [];
+  for (const item of body.feedback) {
+    const f = record(item);
+    if (!f || (f.source !== "dedication" && f.source !== "note") || typeof f.song_id !== "string" || typeof f.user_id !== "string") continue;
+    const reaction = REACTIONS.includes(f.reaction as ReactionKind) ? (f.reaction as ReactionKind) : null;
+    const comment = typeof f.comment === "string" && f.comment ? clipCodePoints(f.comment, SONG_COMMENT_MAX) : null;
+    if (reaction || comment) feedback.push({ source: f.source, songId: f.song_id, userId: f.user_id, reaction, comment });
+  }
+  return { feedback, heard: body.heard.filter((id): id is string => typeof id === "string") };
+}
+
+/** The `playlist_news()` result. Null if it cannot be understood: never a made-up count. */
+export function playlistNewsFromJson(data: unknown): PlaylistNews | null {
+  const body = record(data);
+  const count = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+  const newSongs = count(body?.new_songs);
+  const newReplies = count(body?.new_replies);
+  return newSongs === null || newReplies === null || typeof body?.checked_at !== "string" ? null : { newSongs, newReplies, checkedAt: body.checked_at };
 }
