@@ -163,7 +163,8 @@ export type Attachment = { id: string; type: "photo" | "drawing"; url: string };
 
 export type NoteDetail = NoteSummary & {
   attachments: Attachment[];
-  parent: { id: string; excerpt: string } | null;
+  /** An empty `excerpt` is a note not yet opened, unless `imageOnly`. */
+  parent: { id: string; excerpt: string; imageOnly: boolean } | null;
 };
 
 export type SealedNote = {

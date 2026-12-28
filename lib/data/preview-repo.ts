@@ -9,7 +9,7 @@ import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor }
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { startOfDayInBogota } from "../time";
-import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
+import { EMPTY_NOTE, NOT_A_DRAFT, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistEntry, PlaylistNews, PlaylistPage, PlaylistSource, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
@@ -578,11 +578,12 @@ export class PreviewRepo implements Repo {
     if (!n || !this.canSee(n, me)) return null;
     const parent = n.parentNoteId ? store().notes.find((x) => x.id === n.parentNoteId && x.spaceId === spaceId) : null;
     const summary = this.decorate(n, me);
+    // La notica a la que responde puede ser una que quien mira aún no abre.
+    const quoted = parent && this.canSee(parent, me) ? this.decorate(parent, me) : null;
     return {
       ...summary,
       attachments: isClosed(summary, me) ? [] : store().attachments.filter((a) => a.noteId === id).map((a) => ({ id: a.id, type: a.type, url: a.url })),
-      // La notica a la que responde puede ser una que quien mira aún no abre.
-      parent: parent && this.canSee(parent, me) ? { id: parent.id, excerpt: this.decorate(parent, me).content.slice(0, 140) } : null,
+      parent: quoted ? { id: quoted.id, excerpt: quoted.content.slice(0, 140), imageOnly: !isClosed(quoted, me) && !quoted.content } : null,
     };
   }
 
@@ -603,6 +604,11 @@ export class PreviewRepo implements Repo {
     if (input.parentNoteId) {
       const parent = s.notes.find((x) => x.id === input.parentNoteId);
       if (!parent || parent.spaceId !== spaceId || !this.canSee(parent, me)) deny();
+    }
+    // As the database trigger: a sent note has text or an image.
+    const keepsSent = s.notes.some((x) => x.id === input.id && x.status === "sent");
+    if ((input.send || keepsSent) && !input.content && !files.length && !s.attachments.some((a) => a.noteId === input.id)) {
+      throw new RepoError("empty note", EMPTY_NOTE);
     }
     let n: PNote | undefined;
     if (input.id) {
@@ -644,12 +650,21 @@ export class PreviewRepo implements Repo {
       });
       s.notes.push(n);
     }
-    for (const f of files) {
-      const url = `data:${f.mime};base64,${Buffer.from(f.bytes).toString("base64")}`;
-      s.attachments.push({ id: crypto.randomUUID(), noteId: n!.id, type: f.kind, url });
-    }
+    const imageIds = files.map((f) => {
+      const id = crypto.randomUUID();
+      s.attachments.push({ id, noteId: n!.id, type: f.kind, url: `data:${f.mime};base64,${Buffer.from(f.bytes).toString("base64")}` });
+      return id;
+    });
     this.touch();
-    return { id: n!.id, deliveredAt: n!.deliveredAt };
+    return { id: n!.id, deliveredAt: n!.deliveredAt, imageIds };
+  }
+
+  async removeDraftImage(noteId: string, imageId: string) {
+    const note = await this.ownNote(noteId);
+    if (note.status !== "draft") throw new RepoError("not a draft", NOT_A_DRAFT);
+    const s = store();
+    s.attachments = s.attachments.filter((a) => a.id !== imageId || a.noteId !== noteId);
+    this.touch();
   }
 
   async editNote(input: NoteEditInput) {
@@ -658,6 +673,7 @@ export class PreviewRepo implements Repo {
     if (!n || n.status !== "sent" || !n.deliveredAt || new Date(n.deliveredAt) > new Date()) {
       throw new RepoError("not found", "Esa notica no es tuya, todavía no llega o ya no existe.");
     }
+    if (!input.content && !store().attachments.some((a) => a.noteId === n.id)) throw new RepoError("empty note", EMPTY_NOTE);
     // Como el trigger: la marca solo se mueve si algo cambió de verdad.
     const musicUrl = input.musicUrl === undefined ? n.musicUrl : input.musicUrl;
     if (n.content !== input.content || n.musicUrl !== musicUrl) n.editedAt = new Date().toISOString();

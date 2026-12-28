@@ -90,7 +90,7 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
           {notes.map((n) => (
             <li key={n.id}>
               <Link href={`/escribir?borrador=${n.id}`} className={`paper p-${n.paperStyle} paper-${n.paperColor} press block min-h-32 p-5 opacity-90`} data-testid="draft-card">
-                <p className="print-text line-clamp-4 text-ink">{n.content || "Sin texto todavía"}</p>
+                <p className="print-text line-clamp-4 text-ink">{n.content || (n.hasAttachments ? "Una imagen, sin palabras" : "Sin texto todavía")}</p>
                 <p className="meta mt-3 text-[0.8125rem]">Guardado {formatWhen(n.updatedAt)}</p>
                 <LinkPending />
               </Link>

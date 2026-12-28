@@ -91,7 +91,7 @@ test("19. manejo de errores", async ({ page }) => {
   await signIn(page, "laura");
   await page.goto("/escribir");
   await page.getByTestId("send-note").click();
-  await expect(page.getByTestId("editor-error")).toHaveText("Escribe algo antes de dejarla.");
+  await expect(page.getByTestId("editor-error")).toHaveText("Escribe algo o agrega una imagen antes de dejarla.");
 
   await page.getByTestId("note-content").fill("Un sobre");
   await page.getByRole("button", { name: "Abre cuando…" }).click();

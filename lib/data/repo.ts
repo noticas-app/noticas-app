@@ -49,7 +49,10 @@ export interface Repo {
   listFavorites(): Promise<NoteSummary[]>;
   getNote(id: string): Promise<NoteDetail | null>;
 
-  saveNote(input: NoteInput, files: UploadFile[]): Promise<{ id: string; deliveredAt: string | null }>;
+  /** `imageIds` follow the order of `files`. */
+  saveNote(input: NoteInput, files: UploadFile[]): Promise<{ id: string; deliveredAt: string | null; imageIds: string[] }>;
+  /** Takes an image off the author's own draft. Never off a sent or scheduled note. */
+  removeDraftImage(noteId: string, imageId: string): Promise<void>;
   /**
    * Cambia el texto y el enlace de una notica propia ya entregada. La marca de
    * «editada» la pone la base; esto devuelve la fecha resultante.
@@ -152,8 +155,25 @@ export const STALE_SPACE = "Cambiaste de espacio. Vuelve a abrir esta página an
 /** El mismo texto que lanza la base (guard_paused_space). */
 export const PAUSED_SPACE = "Este espacio está en pausa: por ahora no se puede enviar ni cambiar nada.";
 
+/** Same wording as the database trigger that enforces the rule. */
+export const EMPTY_NOTE = "Una notica enviada necesita un texto o una imagen.";
+
+export const NOT_A_DRAFT = "Solo puedes quitar imágenes de tus borradores.";
+
 export class RepoError extends Error {
   constructor(message: string, readonly userMessage: string) {
     super(message);
+  }
+}
+
+export const SAVE_FAILED = "No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.";
+
+/**
+ * A save that failed after its note was written. The composer goes on with that
+ * draft: `imageIds` are the first of the submitted files, already stored.
+ */
+export class PartialSaveError extends RepoError {
+  constructor(cause: unknown, readonly noteId: string, readonly imageIds: string[]) {
+    super("partial save", cause instanceof RepoError ? cause.userMessage : SAVE_FAILED);
   }
 }

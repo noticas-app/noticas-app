@@ -182,7 +182,7 @@ export function NoteReader({
         <Link href={`/notica/${note.parent.id}`} className="text-[0.92rem] text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink">
           {note.parent.excerpt
             ? <>En respuesta a «{note.parent.excerpt}{note.parent.excerpt.length >= 140 ? "…" : ""}»</>
-            : "En respuesta a una notica que aún no abres"}
+            : note.parent.imageOnly ? "En respuesta a una imagen" : "En respuesta a una notica que aún no abres"}
         </Link>
       )}
 

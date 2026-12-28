@@ -2,7 +2,7 @@
 
 _Un poquito de nosotros._
 
-Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, con color de papel, foto, dibujo o un enlace (canción, TikTok…), programadas para más tarde o guardadas en un sobre «Abre cuando…».
+Espacios privados de dos personas donde dejarse noticas: notas cortas o cartas, con color de papel, foto, dibujo (o solo la imagen, sin texto) o un enlace (canción, TikTok…), programadas para más tarde o guardadas en un sobre «Abre cuando…».
 
 Además tienen **Nuestra playlist**: las canciones de YouTube y Spotify que se dedican entre ustedes (con un mensaje de hasta 140 caracteres) y las que llegan en las noticas, juntas y de la más nueva a la más vieja, con reproductor al tocar. La canción de una notica recibida aparece cuando se abre esa notica, nunca antes. A cada canción se le puede dejar una reacción y un comentario corto, y quien la puso ve cuando la otra persona la escuchó.
 
@@ -19,7 +19,7 @@ Lo recibido llega cerrado la primera vez (la carta con sello de lacre, lo demás
 | Parte | Estado |
 | --- | --- |
 | Interfaz completa (Next.js 16, React 19, Tailwind 4, Motion) | Hecha y revisada en navegador real a 5 tamaños |
-| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (171 pruebas en `supabase/tests/`) |
+| Esquema, RLS, storage y triggers (Supabase/PostgreSQL) | Hecho y **probado contra PostgreSQL real** (182 pruebas en `supabase/tests/`) |
 | Registro con Google, varios espacios por persona e invitaciones | Probado en la base y en vista previa; falta comprobarlo contra Supabase real |
 | Pruebas Playwright | En Chromium, **en modo vista previa** |
 | Fase 2: papelería, firma, vales, ambientes, sensaciones | Hecha y revisada en capturas antes/después |

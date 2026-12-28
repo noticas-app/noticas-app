@@ -5,7 +5,7 @@ import { useCalm } from "@/components/Sensory";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { saveNoteAction } from "@/app/actions";
+import { removeDraftImageAction, saveNoteAction } from "@/app/actions";
 import { IconBack, IconClose, IconDraw, IconEye, IconLink, IconPhoto } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
 import { LinkField } from "@/components/LinkField";
@@ -15,6 +15,7 @@ import { paperClass } from "@/components/paper";
 import { SignaturePad } from "@/components/SignaturePad";
 import { feel } from "@/lib/feel";
 import { shrinkImage } from "@/lib/shrink-image";
+import { parseStrokes, sheetToPng, type Stroke } from "@/lib/drawing";
 import { useOnline } from "@/components/OfflineBanner";
 import { useToast } from "@/components/Toast";
 import {
@@ -22,7 +23,7 @@ import {
 } from "@/lib/time";
 import {
   INK_LABEL, INKS, OPENING_EFFECT_LABEL, OPENING_EFFECTS, PAPER_COLOR_LABEL, PAPER_COLORS, PAPER_STYLE_LABEL, PAPER_STYLES, STAMP_LABEL, STAMPS,
-  type Ink, type NoteKind, type OpeningEffectKind, type PaperColor, type PaperStyle, type Stamp,
+  type Attachment, type Ink, type NoteKind, type OpeningEffectKind, type PaperColor, type PaperStyle, type Stamp,
 } from "@/lib/types";
 import { isValidLink, linkProblem } from "@/lib/validation";
 import { DrawingPad } from "./DrawingPad";
@@ -42,6 +43,8 @@ export type EditorInitial = {
   scheduledAt: string | null;
   parentNoteId: string | null;
   status: "draft" | "sent";
+  /** Images already stored with the note. */
+  images?: Attachment[];
 };
 
 type Draft = {
@@ -49,6 +52,7 @@ type Draft = {
   openingEffect: OpeningEffectKind; envelopeTitle: string; musicUrl: string; preset: SchedulePreset | "fecha"; date: string; time: string;
 };
 
+const NO_STROKES: Stroke[] = [];
 const PLACEHOLDERS = ["¿Qué le quieres decir hoy?", "Escribe eso que tienes en mente…", "Un poquito de ti para alguien especial"];
 const KIND_LABEL: Record<NoteKind, string> = { notica: "Notica", del_dia: "Notica del día", abre_cuando: "Abre cuando…" };
 const KIND_HINT: Record<NoteKind, string> = {
@@ -71,7 +75,7 @@ export function NoteEditor({
   partnerName: string;
   hasPartner: boolean;
   initial: EditorInitial | null;
-  parent: { id: string; excerpt: string } | null;
+  parent: { id: string; excerpt: string; imageOnly: boolean } | null;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -100,11 +104,18 @@ export function NoteEditor({
     time: initialSchedule?.time ?? "07:00",
   });
   const [noteId, setNoteId] = useState<string | null>(initial?.id ?? null);
-  const [restored, setRestored] = useState(false);
+  /** What came back from this device; "Empezar de cero" discards this and nothing else. */
+  const [restored, setRestored] = useState<{ text: string | null; strokes: Stroke[] } | null>(null);
+  const [discarding, setDiscarding] = useState(false);
   const [placeholder] = useState(() => PLACEHOLDERS[new Date().getDate() % PLACEHOLDERS.length]);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
-  const [drawing, setDrawing] = useState<string | null>(null);
-  const [panel, setPanel] = useState<null | "draw" | "music">(d.musicUrl ? "music" : null);
+  const [drawing, setDrawing] = useState<{ strokes: Stroke[]; url: string } | null>(null);
+  const [drawingOpen, setDrawingOpen] = useState(false);
+  const [removingDrawing, setRemovingDrawing] = useState(false);
+  const [saved, setSaved] = useState<Attachment[]>(initial?.images ?? []);
+  const [removingSaved, setRemovingSaved] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [panel, setPanel] = useState<null | "music">(d.musicUrl ? "music" : null);
   const [showPreview, setShowPreview] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [signature, setSignature] = useState<string | null>(me.signaturePath);
@@ -115,8 +126,19 @@ export function NoteEditor({
   const [sample, setSample] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  /** Once sent, a pending autosave must not bring the local draft back. */
+  const sent = useRef(false);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((prev) => ({ ...prev, [k]: v }));
+
+  // The strokes not yet stored with the note stay on this device, like the text.
+  const drawingKey = `${storageKey}:dibujo`;
+  function keepStrokes(strokes: Stroke[]) {
+    try {
+      if (strokes.length) localStorage.setItem(drawingKey, JSON.stringify(strokes));
+      else localStorage.removeItem(drawingKey);
+    } catch {}
+  }
 
   // Recupera un borrador local (si se cerró la app o se perdió la conexión).
   useEffect(() => {
@@ -129,26 +151,30 @@ export function NoteEditor({
           localStorage.removeItem(legacyKey);
         }
       }
+      const strokes = parseStrokes(localStorage.getItem(drawingKey));
+      if (strokes.length) {
+        // Sincronización única con localStorage al montar (no existe en el servidor).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setDrawing({ strokes, url: sheetToPng(strokes) });
+      }
+      let text: string | null = null;
       if (saved) {
         const parsed = JSON.parse(saved) as Draft;
-        if (parsed.content && parsed.content !== (initial?.content ?? "")) {
-          // Sincronización única con localStorage al montar (no existe en el servidor).
-          // eslint-disable-next-line react-hooks/set-state-in-effect
-          setD((prev) => ({ ...prev, ...parsed }));
-          setRestored(true);
-        }
+        if (parsed.content && parsed.content !== (initial?.content ?? "")) text = parsed.content;
+        if (text !== null || strokes.length) setD((prev) => ({ ...prev, ...parsed }));
       }
+      if (text !== null || strokes.length) setRestored({ text, strokes });
     } catch {}
-  }, [storageKey, legacyKey, initial?.content]);
+  }, [storageKey, legacyKey, drawingKey, initial?.content]);
 
   useEffect(() => {
     const t = setTimeout(() => {
       try {
-        if (d.content.trim()) localStorage.setItem(storageKey, JSON.stringify(d));
+        if (!sent.current && (d.content.trim() || drawing)) localStorage.setItem(storageKey, JSON.stringify(d));
       } catch {}
     }, 400);
     return () => clearTimeout(t);
-  }, [d, storageKey]);
+  }, [d, drawing, storageKey]);
 
   const hand = me.handwriting && d.content.length <= 320;
   const scheduledIso = useMemo(() => {
@@ -157,10 +183,47 @@ export function NoteEditor({
     return presetToIso(d.preset);
   }, [d.preset, d.date, d.time]);
   const musicProblem = linkProblem(d.musicUrl);
+  const images = [
+    ...saved,
+    ...(photo ? [{ id: "p", url: photo.url, type: "photo" as const }] : []),
+    ...(drawing ? [{ id: "d", url: drawing.url, type: "drawing" as const }] : []),
+  ];
+
+  const restoredText = restored !== null && restored.text !== null;
+  // Still the recovered drawing (maybe with more strokes), not one made afterwards.
+  const restoredDrawing = Boolean(drawing && restored?.strokes.some((s) => drawing.strokes.includes(s)));
+  const editedSince = (restoredText && d.content !== restored!.text)
+    || (restoredDrawing && (drawing!.strokes.length !== restored!.strokes.length || drawing!.strokes.some((s, i) => s !== restored!.strokes[i])));
+
+  function startOver() {
+    try { localStorage.removeItem(storageKey); } catch {}
+    if (restoredDrawing) { setDrawing(null); keepStrokes([]); }
+    if (restoredText) setD((p) => ({ ...p, content: initial?.content ?? "" }));
+    setRestored(null);
+    setDiscarding(false);
+  }
+
+  // Only a draft of one's own: sent and scheduled notes keep their images.
+  const canRemoveSaved = noteId !== null && (initial?.status ?? "draft") === "draft";
+
+  async function removeSaved(imageId: string) {
+    setError(null);
+    setRemoving(true);
+    try {
+      const r = await removeDraftImageAction(noteId!, imageId);
+      if (!r.ok) { setError(r.error); return; }
+      setSaved((prev) => prev.filter((img) => img.id !== imageId));
+      setRemovingSaved(null);
+    } catch {
+      setError("No pudimos quitar la imagen. Inténtalo nuevamente.");
+    } finally {
+      setRemoving(false);
+    }
+  }
 
   function submit(send: boolean) {
     setError(null);
-    if (send && !d.content.trim()) { setError("Escribe algo antes de dejarla."); textarea.current?.focus(); return; }
+    if (send && !d.content.trim() && !images.length) { setError("Escribe algo o agrega una imagen antes de dejarla."); textarea.current?.focus(); return; }
     if (send && d.kind === "abre_cuando" && !d.envelopeTitle.trim()) { setError("Ponle un título al sobre: «Ábrelo cuando…»"); return; }
     if (musicProblem) { setError(musicProblem); return; }
     if (send && scheduledIso && new Date(scheduledIso) <= new Date()) { setError("Esa hora ya pasó. Elige una más adelante o envíala ahora."); return; }
@@ -189,15 +252,44 @@ export function NoteEditor({
     start(async () => {
       if (drawing) {
         // La CSP no deja que fetch() lea direcciones data:, así que se decodifica aquí.
-        const bytes = Uint8Array.from(atob(drawing.slice(drawing.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+        const bytes = Uint8Array.from(atob(drawing.url.slice(drawing.url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
         fd.set("drawing", new File([bytes], "dibujo.png", { type: "image/png" }));
       }
-      const r = await saveNoteAction(fd);
-      if (!r.ok) { setError(r.error); return; }
-      setNoteId(r.id);
-      setPhoto(null);
-      setDrawing(null);
+      let r: Awaited<ReturnType<typeof saveNoteAction>>;
+      try {
+        r = await saveNoteAction(fd);
+      } catch {
+        // The request itself failed: everything stays on screen to try again.
+        setError("No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.");
+        return;
+      }
+      /** What the server stored is part of the note now: never uploaded again. */
+      const keepStored = (noteId: string, imageIds: string[]) => {
+        setNoteId(noteId);
+        // Same order as they were sent; only the first `imageIds.length` made it.
+        const sentImages = [
+          ...(photo ? [{ url: photo.url, type: "photo" as const }] : []),
+          ...(drawing ? [{ url: drawing.url, type: "drawing" as const }] : []),
+        ];
+        const uploaded = imageIds.map((id, i) => ({ ...sentImages[i], id }));
+        setSaved((prev) => [...prev, ...uploaded]);
+        // Something chosen while the request was on its way stays.
+        if (uploaded.some((img) => img.type === "photo")) setPhoto((current) => (current === photo ? null : current));
+        if (uploaded.some((img) => img.type === "drawing")) {
+          setDrawing((current) => (current === drawing ? null : current));
+          keepStrokes([]);
+        }
+      };
+      if (!r.ok) {
+        if (r.draft) keepStored(r.draft.id, r.draft.imageIds);
+        setError(r.error);
+        return;
+      }
+      keepStored(r.id, r.imageIds);
+      setRestored(null);
+      setDiscarding(false);
       if (!send) { toast("Guardada en tus borradores."); return; }
+      sent.current = true;
       try { localStorage.removeItem(storageKey); } catch {}
       setLeaving(true);
       feel("doblar");
@@ -243,18 +335,28 @@ export function NoteEditor({
         <p className="border-l-0 text-[0.92rem] text-ink-soft">
           {parent.excerpt
             ? <>Respondiendo a: <span className="italic">«{parent.excerpt}{parent.excerpt.length >= 120 ? "…" : ""}»</span></>
-            : "Respondiendo a una notica que aún no abres."}
+            : parent.imageOnly ? "Respondiendo a una imagen." : "Respondiendo a una notica que aún no abres."}
         </p>
       )}
 
-      {restored && (
+      {(restoredText || restoredDrawing) && (
         <div className="flex flex-wrap items-center gap-3 rounded-md bg-salvia/60 px-4 py-3 text-[0.92rem]" role="status" data-testid="draft-restored">
-          Recuperamos lo que estabas escribiendo.
-          <button type="button" className="underline" onClick={() => {
-            localStorage.removeItem(storageKey);
-            setD((p) => ({ ...p, content: initial?.content ?? "" }));
-            setRestored(false);
-          }}>Empezar de cero</button>
+          {restoredText && restoredDrawing ? "Recuperamos lo que estabas escribiendo y tu dibujo."
+            : restoredText ? "Recuperamos lo que estabas escribiendo." : "Recuperamos tu dibujo."}
+          {!discarding ? (
+            <button type="button" className="underline" onClick={() => (restoredDrawing || editedSince ? setDiscarding(true) : startOver())}>
+              Empezar de cero
+            </button>
+          ) : (
+            <span className="flex w-full flex-wrap items-center gap-2" data-testid="confirm-start-over">
+              <span>
+                {restoredText && restoredDrawing ? "¿Descartar el texto y el dibujo recuperados?" : restoredDrawing ? "¿Descartar el dibujo recuperado?" : "¿Descartar el texto recuperado?"}
+                {editedSince ? " También se va lo que cambiaste después." : ""}
+              </span>
+              <button type="button" className="press min-h-11 rounded-full bg-ink px-4 text-paper" onClick={startOver}>Sí, descartar</button>
+              <button type="button" className="press min-h-11 rounded-full px-3" onClick={() => setDiscarding(false)}>No</button>
+            </span>
+          )}
         </div>
       )}
 
@@ -286,7 +388,7 @@ export function NoteEditor({
               )}
               <NoteSheet
                 uid={noteId ?? "nueva"}
-                content={d.content || "…"}
+                content={d.content.trim() ? d.content : images.length ? "" : "…"}
                 paperColor={d.paperColor}
                 paperStyle={d.paperStyle}
                 ink={d.ink}
@@ -296,10 +398,7 @@ export function NoteEditor({
                 signaturePath={d.signed ? signature : null}
                 dateLabel={scheduledIso ? `Llegará ${formatWhen(scheduledIso)}` : "Llegará ahora"}
                 musicUrl={isValidLink(d.musicUrl.trim()) ? d.musicUrl.trim() : null}
-                images={[
-                  ...(photo ? [{ id: "p", url: photo.url, type: "photo" as const }] : []),
-                  ...(drawing ? [{ id: "d", url: drawing, type: "drawing" as const }] : []),
-                ]}
+                images={images}
               />
             </motion.div>
           ) : (
@@ -314,7 +413,7 @@ export function NoteEditor({
                 ref={textarea}
                 value={d.content}
                 onChange={(e) => set("content", e.target.value)}
-                placeholder={placeholder}
+                placeholder={images.length ? "Si quieres, agrega unas palabras" : placeholder}
                 maxLength={4000}
                 rows={d.paperStyle === "carta" ? 10 : 6}
                 className={`${hand ? "hand text-[1.45rem]" : "print-text"} ink-text block min-h-48 w-full resize-none bg-transparent outline-none placeholder:text-ink/55 ${d.stamp !== "ninguna" ? "pr-12" : ""}`}
@@ -334,8 +433,25 @@ export function NoteEditor({
       </motion.div>
 
       {/* Adjuntos ya elegidos */}
-      {(photo || drawing) && (
-        <div className="flex flex-wrap gap-4">
+      {images.length > 0 && (
+        <div className="flex flex-wrap items-start gap-4" data-testid="chosen-images">
+          {saved.map((img) => (
+            <figure key={img.id} className="relative w-32 bg-paper p-2 shadow-[var(--paper-shadow)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={img.url} alt={img.type === "photo" ? "Foto guardada" : "Dibujo guardado"} className="h-24 w-full object-contain" />
+              <figcaption className="mt-1 text-center text-[0.75rem] text-ink-soft">Ya guardada</figcaption>
+              {canRemoveSaved && (
+                <button type="button" onClick={() => setRemovingSaved(img.id)} className="absolute -right-2 -top-2 grid size-8 place-items-center rounded-full bg-ink text-paper" aria-label={img.type === "photo" ? "Quitar foto guardada" : "Quitar dibujo guardado"}><IconClose size={16} /></button>
+              )}
+            </figure>
+          ))}
+          {canRemoveSaved && saved.some((img) => img.id === removingSaved) && (
+            <span className="flex flex-wrap items-center gap-2 self-center rounded-2xl bg-rosa/50 py-1 pl-4 pr-1 text-[0.92rem]" data-testid="confirm-remove-saved">
+              ¿Quitamos esta imagen del borrador?
+              <button type="button" disabled={removing} className="press min-h-11 rounded-full bg-ink px-4 text-paper disabled:opacity-50" onClick={() => removeSaved(removingSaved!)}>Sí, quitar</button>
+              <button type="button" className="press min-h-11 rounded-full px-3" onClick={() => setRemovingSaved(null)}>No</button>
+            </span>
+          )}
           {photo && (
             <figure className="relative w-32 rotate-[-1.5deg] bg-paper p-2 pb-5 shadow-[var(--paper-shadow)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -345,10 +461,20 @@ export function NoteEditor({
           )}
           {drawing && (
             <figure className="relative w-32 bg-paper p-2 shadow-[var(--paper-shadow)]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={drawing} alt="Tu dibujo" className="h-24 w-full object-contain" />
-              <button type="button" onClick={() => setDrawing(null)} className="absolute -right-2 -top-2 grid size-8 place-items-center rounded-full bg-ink text-paper" aria-label="Quitar dibujo"><IconClose size={16} /></button>
+              <button type="button" onClick={() => setDrawingOpen(true)} className="press block w-full" aria-label="Seguir dibujando">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={drawing.url} alt="Tu dibujo" className="h-32 w-full object-contain" />
+              </button>
+              <button type="button" onClick={() => setRemovingDrawing(true)} className="absolute -right-2 -top-2 grid size-8 place-items-center rounded-full bg-ink text-paper" aria-label="Quitar dibujo"><IconClose size={16} /></button>
             </figure>
+          )}
+          {drawing && removingDrawing && (
+            <span className="flex flex-wrap items-center gap-2 self-center rounded-full bg-rosa/50 py-1 pl-4 pr-1 text-[0.92rem]">
+              ¿Quitamos el dibujo?
+              <button type="button" className="press min-h-11 rounded-full bg-ink px-4 text-paper" data-testid="confirm-remove-drawing"
+                onClick={() => { setDrawing(null); keepStrokes([]); setRemovingDrawing(false); }}>Sí, quitar</button>
+              <button type="button" className="press min-h-11 rounded-full px-3" onClick={() => setRemovingDrawing(false)}>No</button>
+            </span>
           )}
         </div>
       )}
@@ -472,7 +598,7 @@ export function NoteEditor({
           <legend className="mb-2.5 text-[0.95rem] font-medium">Agregar</legend>
           <div className="flex flex-wrap gap-2">
             <ToolButton onClick={() => fileInput.current?.click()} icon={<IconPhoto size={20} />} label={photo ? "Cambiar foto" : "Foto"} />
-            <ToolButton onClick={() => setPanel(panel === "draw" ? null : "draw")} icon={<IconDraw size={20} />} label="Dibujo" pressed={panel === "draw"} />
+            <ToolButton onClick={() => { textarea.current?.blur(); setRemovingDrawing(false); setDrawingOpen(true); }} icon={<IconDraw size={20} />} label="Dibujo" />
             <ToolButton onClick={() => setPanel(panel === "music" ? null : "music")} icon={<IconLink size={20} />} label="Enlace" pressed={panel === "music"} />
           </div>
           <input
@@ -496,10 +622,13 @@ export function NoteEditor({
               }
             }}
           />
-          {panel === "draw" && (
-            <div className="mt-4">
-              <DrawingPad onDone={(url) => { setDrawing(url); setPanel(null); }} onCancel={() => setPanel(null)} />
-            </div>
+          {drawingOpen && (
+            <DrawingPad
+              initial={drawing?.strokes ?? NO_STROKES}
+              onChange={keepStrokes}
+              onDone={(strokes, url) => { setDrawing({ strokes, url }); keepStrokes(strokes); setDrawingOpen(false); }}
+              onClose={() => { keepStrokes(drawing?.strokes ?? []); setDrawingOpen(false); }}
+            />
           )}
           {panel === "music" && (
             <LinkField className="mt-4" value={d.musicUrl} onChange={(v) => set("musicUrl", v)} problem={musicProblem} testId="note-music" />
@@ -536,13 +665,13 @@ export function NoteEditor({
 
       <div className="sticky bottom-0 -mx-5 flex items-center justify-end gap-2 border-t border-line/70 bg-ground/95 px-5 py-4 pb-[calc(1rem+var(--safe-bottom))] backdrop-blur sm:-mx-8 sm:px-8 lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:px-0">
         {(initial?.status ?? "draft") === "draft" && (
-          <button type="button" disabled={pending} onClick={() => submit(false)} className="press min-h-12 whitespace-nowrap rounded-full px-2 text-[0.92rem] text-ink-soft hover:text-ink disabled:opacity-50">
+          <button type="button" disabled={pending || removing} onClick={() => submit(false)} className="press min-h-12 whitespace-nowrap rounded-full px-2 text-[0.92rem] text-ink-soft hover:text-ink disabled:opacity-50">
             Guardar borrador
           </button>
         )}
         <button
           type="button"
-          disabled={pending}
+          disabled={pending || removing}
           onClick={() => submit(true)}
           className="press min-h-12 flex-1 whitespace-nowrap rounded-full bg-terracota-ink px-5 text-[1.02rem] font-medium text-paper shadow-[0_10px_20px_-10px_rgb(139_79_60/.8)] hover:bg-[#7a4433] disabled:opacity-60 sm:flex-none"
           data-testid="send-note"

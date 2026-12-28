@@ -38,7 +38,7 @@ export function NoteInlineEditor({
 
   function save() {
     setError(null);
-    if (!content.trim()) { setError("Escribe algo antes de guardar."); textarea.current?.focus(); return; }
+    if (!content.trim() && !note.attachments.length) { setError("Escribe algo antes de guardar."); textarea.current?.focus(); return; }
     if (musicProblem) { setError(musicProblem); return; }
     start(async () => {
       const r = await editNoteAction({ spaceId, id: note.id, content, musicUrl: musicChanged ? music.trim() || null : null, keepLink: !musicChanged });
@@ -57,6 +57,7 @@ export function NoteInlineEditor({
           ref={textarea}
           value={content}
           onChange={(e) => setContent(e.target.value)}
+          placeholder={note.attachments.length ? "Puede quedarse solo con la imagen" : undefined}
           maxLength={MAX}
           rows={6}
           className={`${hand ? "hand text-[1.45rem]" : "print-text"} ink-text block min-h-48 w-full resize-none bg-transparent outline-none`}

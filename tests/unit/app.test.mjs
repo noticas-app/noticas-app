@@ -91,12 +91,14 @@ const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 const { dedicationSchema, songCommentSchema, songTargetSchema } = await import('../../lib/validation.ts');
 const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, songResponsesFromJson, playlistNewsFromJson, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX, SONG_COMMENT_MAX } = await import('../../lib/playlist.ts');
-const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction, setSongReactionAction, setSongCommentAction, markSongHeardAction, markPlaylistSeenAction } = await import('../../app/actions.ts');
+const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction, setSongReactionAction, setSongCommentAction, markSongHeardAction, markPlaylistSeenAction, saveNoteAction } = await import('../../app/actions.ts');
 const { pendingFor, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
 const { CARD_GROUPS, CARD_SHORT_MAX, CARD_LONG_MAX, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX } = await import('../../lib/card.ts');
 const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileCardSchema } = await import('../../lib/validation.ts');
 const { PreviewRepo, PREVIEW_USERS, resetPreview } = await import('../../lib/data/preview-repo.ts');
 const { announcementFromRow } = await import('../../lib/announcement.ts');
+const { parseStrokes, DRAW_INKS, DRAW_WIDTHS } = await import('../../lib/drawing.ts');
+const { EMPTY_NOTE, PartialSaveError, SAVE_FAILED } = await import('../../lib/data/repo.ts');
 const { mergeExtras } = await import('../../lib/card.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
@@ -512,7 +514,8 @@ test('editar: valida el texto y la canción con los mismos límites que al crear
   assert.equal(noteEditSchema.parse(edit({ musicUrl: undefined })).musicUrl, null);
   assert.equal(noteEditSchema.parse(edit({ content: 'x'.repeat(4000) })).content.length, 4000);
   assert.throws(() => noteEditSchema.parse(edit({ content: 'x'.repeat(4001) })), /muy larga/);
-  assert.throws(() => noteEditSchema.parse(edit({ content: '   \n ' })), /Escribe algo/);
+  // Only a note with an image can stay without words: the repository and the database check that.
+  assert.equal(noteEditSchema.parse(edit({ content: '   \n ' })).content, '');
   // El motivo concreto sale de linkProblem: el mismo texto que muestran los formularios.
   for (const [url, reason] of [
     ['http://open.spotify.com/x', LINK_PROBLEMS.http], ['javascript:alert(1)', LINK_PROBLEMS.noHttps], ['no es un enlace', LINK_PROBLEMS.spaces],
@@ -2537,4 +2540,260 @@ test('vista previa: de una notica sin abrir no se lee, escribe ni cuenta nada', 
   assert.deepEqual((await ivan.exportData()).song_feedback.map((f) => f.comment), ['Escúchala']);
   await previewAs('laura');
   assert.deepEqual((await laura.exportData()).song_feedback.map((f) => f.comment), ['Me gustó']);
+});
+
+// ---- A note can be just an image.
+
+const PHOTO = { bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0]), mime: 'image/png', kind: 'drawing' };
+const empty = (e) => e.userMessage === EMPTY_NOTE;
+
+test('solo imagen: sin texto ni imagen no se envía, y no se escribe nada', async () => {
+  const client = world();
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.saveNote({ ...draft, spaceId: B, content: '', send: true }, []), empty);
+  await assert.rejects(repo.saveNote({ ...draft, spaceId: B, id: 'nota-b', content: '', send: true }, []), empty);
+  assert.deepEqual(writes(client), []);
+});
+
+test('solo imagen: una nueva se guarda como borrador, sube la imagen y después se envía', async () => {
+  const client = world();
+  await (await SupabaseRepo.create()).saveNote({ ...draft, spaceId: B, content: '', send: true }, [PHOTO]);
+  assert.deepEqual(writes(client).map((q) => [q.table, q.op, q.payload?.status]), [
+    ['notes', 'insert', 'draft'], ['note_attachments', 'insert', undefined], ['notes', 'update', 'sent'],
+  ]);
+});
+
+test('solo imagen: en una ya guardada, el texto se quita después de tener la imagen', async () => {
+  const client = world();
+  await (await SupabaseRepo.create()).saveNote({ ...draft, spaceId: B, id: 'nota-b', content: '', send: true }, [PHOTO]);
+  const steps = writes(client);
+  // The last one is the usual «send» after uploading.
+  assert.deepEqual(steps.map((q) => [q.table, q.op]), [['notes', 'update'], ['note_attachments', 'insert'], ['notes', 'update'], ['notes', 'update']]);
+  assert.equal('content' in steps[0].payload, false);
+  assert.deepEqual([steps[2].payload, steps[3].payload], [{ content: '' }, { status: 'sent' }]);
+});
+
+test('solo imagen: con una imagen ya guardada se puede enviar sin texto', async () => {
+  const client = world();
+  client.tables.note_attachments = [{ id: 'd', note_id: 'nota-b', storage_path: 'notes/b/nota-b/d.png' }];
+  await (await SupabaseRepo.create()).saveNote({ ...draft, spaceId: B, id: 'nota-b', content: '', send: true }, []);
+  assert.deepEqual(writes(client).map((q) => [q.table, q.op, q.payload.content]), [['notes', 'update', '']]);
+});
+
+test('solo imagen: si la subida falla, no queda un borrador vacío', async () => {
+  const client = world();
+  client.storage.from = () => ({ upload: async () => ({ error: { message: 'sin red' } }) });
+  const repo = await SupabaseRepo.create();
+  await assert.rejects(repo.saveNote({ ...draft, spaceId: B, content: '', send: true }, [PHOTO]), (e) => /No pudimos subir/.test(e.userMessage));
+  assert.deepEqual(writes(client).map((q) => q.op), ['insert', 'delete']);
+  // With words, the draft stays, as before.
+  client.log.length = 0;
+  await assert.rejects(repo.saveNote({ ...draft, spaceId: B, send: true }, [PHOTO]));
+  assert.deepEqual(writes(client).map((q) => q.op), ['insert']);
+});
+
+test('vista previa: una notica de solo imagen se envía, llega cerrada y abre con su imagen', async () => {
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const input = { ...draft, spaceId, content: '', send: true };
+  await assert.rejects(ivan.saveNote(input, []), empty);
+  const { id } = await ivan.saveNote(input, [PHOTO]);
+
+  const laura = await previewAs('laura');
+  assert.equal((await laura.getNote(id)).hasAttachments, false, 'cerrada: ni se sabe que trae imagen');
+  await laura.markRead(id);
+  const opened = await laura.getNote(id);
+  assert.deepEqual([opened.content, opened.hasAttachments, opened.attachments.length], ['', true, 1]);
+  const { id: reply } = await laura.saveNote({ ...draft, spaceId, parentNoteId: id }, []);
+  assert.deepEqual((await laura.getNote(reply)).parent, { id, excerpt: '', imageOnly: true });
+});
+
+test('vista previa: el texto se puede quitar solo si queda una imagen', async () => {
+  resetPreview('empty');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const input = { ...draft, spaceId, send: true };
+  const plain = await ivan.saveNote(input, []);
+  await assert.rejects(ivan.editNote({ spaceId, id: plain.id, content: '' }), empty);
+  assert.equal((await ivan.getNote(plain.id)).content, 'Hola');
+
+  const withImage = await ivan.saveNote(input, [PHOTO]);
+  await ivan.editNote({ spaceId, id: withImage.id, content: '' });
+  assert.equal((await ivan.getNote(withImage.id)).content, '');
+
+  // A draft keeps its image: sending it later without words works.
+  const saved = await ivan.saveNote({ ...input, content: '', send: false }, [PHOTO]);
+  await ivan.saveNote({ ...input, id: saved.id, content: '' }, []);
+  assert.equal((await ivan.getNote(saved.id)).status, 'sent');
+
+  // A scheduled one cannot be emptied from the editor either.
+  const later = new Date(Date.now() + 3600e3).toISOString();
+  const scheduled = await ivan.saveNote({ ...input, scheduledAt: later }, []);
+  await assert.rejects(ivan.saveNote({ ...input, id: scheduled.id, content: '', scheduledAt: later }, []), empty);
+});
+
+test('dibujo: lo guardado en el dispositivo se lee solo si tiene la forma esperada', () => {
+  const stroke = { color: DRAW_INKS[0].color, width: DRAW_WIDTHS[0].width, points: [1, 2, 3, 4] };
+  assert.deepEqual(parseStrokes(JSON.stringify([stroke])), [stroke]);
+  for (const raw of [null, '', 'no es json', '{}', '[1,2]']) assert.deepEqual(parseStrokes(raw), []);
+  for (const bad of [{ ...stroke, color: 'red' }, { ...stroke, width: 999 }, { ...stroke, points: [1] }, { ...stroke, points: [1, 'x'] }]) {
+    assert.deepEqual(parseStrokes(JSON.stringify([bad, stroke])), [stroke]);
+  }
+});
+
+
+// ---- Retrying a half-finished save, and taking an image off a draft.
+
+const DRAWING = { bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1]), mime: 'image/png', kind: 'drawing' };
+const SNAPSHOT = { ...PHOTO, kind: 'photo' };
+const broken = () => {
+  const chain = new Proxy({}, { get: (_t, prop) => (prop === 'then' ? (res) => res({ data: null, error: { message: 'sin red' } }) : () => chain) });
+  return chain;
+};
+
+/** A `world()` that keeps what is inserted and uploaded, and can be told to fail. */
+function remembering() {
+  const client = world();
+  const files = new Set();
+  const fail = { upload: () => false, send: false };
+  const from = client.from;
+  let n = 0;
+  client.from = (table) => {
+    const builder = from(table);
+    return new Proxy(builder, {
+      get: (t, prop) => {
+        if (prop === 'insert') return (row) => {
+          const kept = { id: `${table}-${(n += 1)}`, ...row };
+          (client.tables[table] ??= []).push(kept);
+          return t.insert(kept);
+        };
+        if (prop === 'update') return (patch) => (fail.send && patch.status === 'sent' ? broken() : t.update(patch));
+        return t[prop];
+      },
+    });
+  };
+  client.storage.from = () => ({
+    upload: async (path) => {
+      if (fail.upload(path)) return { error: { message: 'sin red' } };
+      files.add(path);
+      return { error: null };
+    },
+    remove: async (paths) => { paths.forEach((p) => files.delete(p)); return { error: null }; },
+    createSignedUrls: async () => ({ data: [] }),
+  });
+  const notes = () => client.tables.notes.filter((row) => row.id.startsWith('notes-'));
+  const attached = () => client.tables.note_attachments ?? [];
+  const removals = () => writes(client).filter((q) => q.op === 'delete');
+  return { client, files, fail, notes, attached, removals };
+}
+
+const imageNote = { ...draft, spaceId: B, content: '', send: true };
+const partial = async (promise) => {
+  let failure;
+  await assert.rejects(promise, (e) => { failure = e; return e.name !== 'AssertionError'; });
+  return failure;
+};
+
+test('reintento: si falla la segunda imagen, se sigue con el mismo borrador y no se repite ninguna', async () => {
+  const w = remembering();
+  const repo = await SupabaseRepo.create();
+  w.fail.upload = (path) => path.endsWith('.png') && w.files.size === 1;
+  const failed = await partial(repo.saveNote(imageNote, [SNAPSHOT, DRAWING]));
+  assert.match(failed.userMessage, /No pudimos subir/);
+  assert.deepEqual([failed.noteId, failed.imageIds], [w.notes()[0].id, [w.attached()[0].id]]);
+  w.fail.upload = () => false;
+  // As the composer: the same note, and only what is not stored yet.
+  const done = await repo.saveNote({ ...imageNote, id: failed.noteId }, [DRAWING]);
+  assert.equal(done.id, failed.noteId);
+  assert.deepEqual([w.notes().length, w.notes()[0].status, w.attached().map((a) => a.attachment_type), w.files.size], [1, 'sent', ['photo', 'drawing'], 2]);
+  assert.deepEqual(w.removals(), []);
+});
+
+test('reintento: si falla el envío final, se vuelve a enviar sin subir nada', async () => {
+  const w = remembering();
+  const repo = await SupabaseRepo.create();
+  w.fail.send = true;
+  const failed = await partial(repo.saveNote(imageNote, [SNAPSHOT, DRAWING]));
+  assert.deepEqual([failed.imageIds.length, w.notes()[0].status], [2, 'draft']);
+  w.fail.send = false;
+  await repo.saveNote({ ...imageNote, id: failed.noteId }, []);
+  assert.deepEqual([w.notes().length, w.notes()[0].status, w.attached().length, w.files.size], [1, 'sent', 2, 2]);
+  assert.deepEqual(w.removals(), []);
+});
+
+test('guardar un borrador con imágenes guardadas las conserva', async () => {
+  const w = remembering();
+  const repo = await SupabaseRepo.create();
+  const saved = await repo.saveNote({ ...imageNote, content: 'Borrador', send: false }, [SNAPSHOT]);
+  await repo.saveNote({ ...imageNote, id: saved.id, content: 'Borrador', send: false }, []);
+  await repo.saveNote({ ...imageNote, id: saved.id, content: 'Borrador', send: false }, [DRAWING]);
+  await repo.saveNote({ ...imageNote, id: saved.id }, []);
+  assert.deepEqual([w.attached().length, w.files.size], [2, 2]);
+  assert.deepEqual(w.removals(), []);
+});
+
+test('una notica nueva nunca toca un borrador que ya existía', async () => {
+  const w = remembering();
+  const repo = await SupabaseRepo.create();
+  const kept = await repo.saveNote({ ...imageNote, content: 'Carta larga', send: false }, [DRAWING]);
+  const before = JSON.stringify([w.notes()[0], w.attached()]);
+  w.client.log.length = 0;
+  const other = await repo.saveNote({ ...imageNote, content: 'Buenos días' }, []);
+  assert.notEqual(other.id, kept.id);
+  assert.equal(JSON.stringify([w.notes()[0], w.attached()]), before);
+  assert.deepEqual(writes(w.client).map((q) => [q.table, q.op]), [['notes', 'insert']]);
+});
+
+test('acción: un guardado a medias devuelve el borrador y lo que ya quedó', async () => {
+  const form = new FormData();
+  form.set('payload', JSON.stringify({ spaceId: SPACE_ID, content: 'Hola', paperColor: 'crema', paperStyle: 'carta', kind: 'notica', send: true }));
+  const failing = (error) => { globalThis.fake = { repo: { saveNote: async () => { throw error; } }, revalidated: [] }; };
+  failing(new PartialSaveError(new Error('sin red'), 'nota', ['imagen']));
+  assert.deepEqual(await saveNoteAction(form), { ok: false, error: SAVE_FAILED, draft: { id: 'nota', imageIds: ['imagen'] } });
+  failing(new Error('sin red'));
+  assert.deepEqual(await saveNoteAction(form), { ok: false, error: SAVE_FAILED });
+});
+
+test('quitar imagen: solo de un borrador propio, y nunca en pausa', async () => {
+  const seed = (options) => {
+    const client = world(options);
+    client.tables.notes.push(
+      { id: 'borrador', space_id: B, author_id: ME, status: 'draft' },
+      { id: 'programada', space_id: B, author_id: ME, status: 'sent' },
+      { id: 'ajeno', space_id: B, author_id: 'bea', status: 'draft' },
+    );
+    client.tables.note_attachments = ['borrador', 'programada', 'ajeno'].map((note) => ({ id: `img-${note}`, note_id: note, storage_path: `notes/b/${note}/d.png` }));
+    return client;
+  };
+  const client = seed();
+  const repo = await SupabaseRepo.create();
+  for (const note of ['programada', 'ajeno']) await assert.rejects(repo.removeDraftImage(note, `img-${note}`), (e) => /de tus borradores/.test(e.userMessage));
+  await repo.removeDraftImage('borrador', 'img-ajeno');
+  assert.deepEqual(writes(client), []);
+  await repo.removeDraftImage('borrador', 'img-borrador');
+  assert.deepEqual(client.removed, ['notes/b/borrador/d.png']);
+  assert.deepEqual(client.tables.note_attachments.map((a) => a.id), ['img-programada', 'img-ajeno']);
+
+  const paused = seed({ pauses: [{ space_id: B, user_id: ME }] });
+  await assert.rejects((await SupabaseRepo.create()).removeDraftImage('borrador', 'img-borrador'), (e) => e.userMessage === PAUSED_SPACE);
+  assert.deepEqual(writes(paused), []);
+});
+
+test('vista previa: un borrador conserva sus imágenes, otra notica no lo toca y se le pueden quitar', async () => {
+  resetPreview('demo');
+  const ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const input = { ...draft, spaceId, content: 'Carta larga', send: false };
+  const first = await ivan.saveNote(input, [DRAWING]);
+  await ivan.saveNote({ ...input, id: first.id }, []);
+  const other = await ivan.saveNote({ ...input, content: 'Buenos días', send: true }, []);
+  assert.notEqual(other.id, first.id);
+  const kept = await ivan.getNote(first.id);
+  assert.deepEqual([kept.content, kept.status, kept.attachments.map((a) => a.id)], ['Carta larga', 'draft', first.imageIds]);
+  await ivan.removeDraftImage(first.id, first.imageIds[0]);
+  assert.equal((await ivan.getNote(first.id)).attachments.length, 0);
+
+  const sent = await ivan.saveNote({ ...input, send: true }, [DRAWING]);
+  await assert.rejects(ivan.removeDraftImage(sent.id, sent.imageIds[0]), said(/de tus borradores/));
 });

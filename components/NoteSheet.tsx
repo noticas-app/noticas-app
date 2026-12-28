@@ -67,14 +67,31 @@ export function NoteSheet({
     >
       {tape && <span className="tape" data-pattern={tapePattern(uid)} />}
       {stamp !== "ninguna" && <PostageStamp kind={stamp} size={50} uid={`sheet-${uid}`} className="absolute right-4 top-4" />}
-      <p
-        className={`ink-text ${hand ? "hand text-[1.45rem] leading-[1.45] sm:text-[1.55rem]" : "print-text"} whitespace-pre-line break-words ${stamp !== "ninguna" ? "pr-12" : ""} ${paperStyle === "tarjeta" && content.length < 140 ? "text-center" : ""}`}
-        style={ruledHand ? { fontSize: "1.32rem" } : undefined}
-      >
-        {content}
-      </p>
+      {content ? (
+        <p
+          className={`ink-text ${hand ? "hand text-[1.45rem] leading-[1.45] sm:text-[1.55rem]" : "print-text"} whitespace-pre-line break-words ${stamp !== "ninguna" ? "pr-12" : ""} ${paperStyle === "tarjeta" && content.length < 140 ? "text-center" : ""}`}
+          style={ruledHand ? { fontSize: "1.32rem" } : undefined}
+        >
+          {content}
+        </p>
+      ) : images.length === 0 ? (
+        // Just an image, and its file cannot be shown: say so instead of a blank sheet.
+        <p className="text-[0.95rem] text-ink-meta" data-testid="image-missing">No pudimos mostrar la imagen. Vuelve a cargar la página.</p>
+      ) : (
+        // Without words the image is the note: large, like a drawing taped to the paper.
+        <div className={`flex flex-col items-center gap-7 ${stamp !== "ninguna" ? "mt-12" : "mt-1"}`} data-testid="image-only">
+          {images.map((img) => (
+            <figure key={img.id} className="polaroid w-full max-w-[26rem] rotate-[-1deg]">
+              {/* In the corner: a centred strip would pile up on the sheet's own tape. */}
+              <span className="tape tape-corner" data-pattern="kraft" />
+              {/* eslint-disable-next-line @next/next/no-img-element -- URL firmada y temporal de Storage */}
+              <img src={img.url} alt={img.type === "photo" ? "Foto adjunta" : "Dibujo adjunto"} className="block max-h-[70dvh] min-h-40 w-full object-contain" />
+            </figure>
+          ))}
+        </div>
+      )}
 
-      {images.length > 0 && (
+      {content && images.length > 0 && (
         <div className="mt-6 flex flex-wrap gap-4">
           {images.map((img) =>
             img.type === "photo" ? (
@@ -85,7 +102,7 @@ export function NoteSheet({
               </figure>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
-              <img key={img.id} src={img.url} alt="Dibujo adjunto" className="h-40 w-auto max-w-full" loading="lazy" />
+              <img key={img.id} src={img.url} alt="Dibujo adjunto" className="max-h-72 w-auto max-w-full rounded-[3px]" loading="lazy" />
             ),
           )}
         </div>

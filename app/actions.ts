@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getRepo, RepoError } from "@/lib/data";
+import { PartialSaveError, SAVE_FAILED } from "@/lib/data/repo";
 import { emailLoginEnabled, isPreviewMode } from "@/lib/env";
 import { normalizeInviteCode } from "@/lib/invitations";
 import { isPushEndpoint } from "@/lib/push-endpoint";
@@ -49,16 +50,35 @@ async function clientKey(prefix: string) {
 
 // ---------------------------------------------------------------- Notas
 
-export async function saveNoteAction(formData: FormData): Promise<ActionResult<{ id: string; scheduled: boolean }>> {
-  return run(async () => {
+/** `draft`: the save failed, but this note already exists with these images. */
+export type SaveNoteResult = ActionResult<{ id: string; scheduled: boolean; imageIds: string[] }> & {
+  draft?: { id: string; imageIds: string[] };
+};
+
+export async function saveNoteAction(formData: FormData): Promise<SaveNoteResult> {
+  let draft: SaveNoteResult["draft"];
+  const result = await run(async () => {
     const raw = JSON.parse(String(formData.get("payload") ?? "{}"));
     const input = noteInputSchema.parse(raw);
     const files = (await Promise.all([readImage(formData.get("photo"), "photo"), readImage(formData.get("drawing"), "drawing")]))
       .filter((f): f is UploadFile => f !== null);
     const repo = await getRepo();
-    const { id, deliveredAt } = await repo.saveNote(input, files);
-    return { id, scheduled: Boolean(deliveredAt && new Date(deliveredAt) > new Date()) };
-  }, "No pudimos guardar tu notica. Tu mensaje sigue aquí, inténtalo nuevamente.");
+    try {
+      const { id, deliveredAt, imageIds } = await repo.saveNote(input, files);
+      return { id, scheduled: Boolean(deliveredAt && new Date(deliveredAt) > new Date()), imageIds };
+    } catch (e) {
+      if (e instanceof PartialSaveError) draft = { id: e.noteId, imageIds: e.imageIds };
+      throw e;
+    }
+  }, SAVE_FAILED);
+  return draft && !result.ok ? { ...result, draft } : result;
+}
+
+export async function removeDraftImageAction(noteId: string, imageId: string) {
+  return run(async () => {
+    await (await getRepo()).removeDraftImage(uuid.parse(noteId), uuid.parse(imageId));
+    return {};
+  }, "No pudimos quitar la imagen. Inténtalo nuevamente.");
 }
 
 /** Editar el texto y el enlace de una notica propia que ya llegó. */

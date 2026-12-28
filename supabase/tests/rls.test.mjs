@@ -788,7 +788,7 @@ test('editar: solo el autor cambia el texto y la canción, y la marca la pone la
 
   // Respeta los límites de siempre.
   await assert.rejects(edit(a, note.id, `content = repeat('x', 4001)`), /check constraint|violates/);
-  await assert.rejects(edit(a, note.id, `content = '   '`), /check constraint|violates/);
+  await assert.rejects(edit(a, note.id, `content = '   '`), /necesita un texto o una imagen/);
   await assert.rejects(edit(a, note.id, `music_url = 'http://inseguro.test/x'`), /check constraint|violates/);
 });
 

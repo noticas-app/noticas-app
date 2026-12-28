@@ -53,6 +53,8 @@ const musicUrlSchema = z
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
 
+// Sending needs text or an image. Only the repository knows about images already
+// stored with the note, so that rule lives there and in the database.
 export const noteInputSchema = z
   .object({
     spaceId: z.uuid(),
@@ -72,7 +74,6 @@ export const noteInputSchema = z
     send: z.boolean(),
   })
   .superRefine((v, ctx) => {
-    if (v.send && v.content.length === 0) ctx.addIssue({ code: "custom", message: "Escribe algo antes de dejarla.", path: ["content"] });
     if (v.send && v.kind === "abre_cuando" && !v.envelopeTitle)
       ctx.addIssue({ code: "custom", message: "Ponle un título al sobre: «Ábrelo cuando…»", path: ["envelopeTitle"] });
     if (v.scheduledAt && new Date(v.scheduledAt).getTime() > Date.now() + 366 * 24 * 3600e3)
@@ -81,7 +82,8 @@ export const noteInputSchema = z
 
 /**
  * Editar una notica ya entregada: solo el texto y la canción, con los mismos
- * límites que al crearla. Una notica enviada no puede quedar vacía.
+ * límites que al crearla. El texto puede quedar vacío solo si la notica tiene
+ * una imagen: eso lo comprueban el repositorio y la base.
  */
 export const noteEditSchema = z
   .object({
@@ -90,7 +92,7 @@ export const noteEditSchema = z
     content: z
       .string()
       .transform(cleanText)
-      .pipe(z.string().min(1, "Escribe algo antes de guardar.").max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
+      .pipe(z.string().max(4000, "Tu notica es muy larga (máximo 4.000 caracteres).")),
     musicUrl: musicUrlSchema,
     // Un enlace guardado antes de las reglas actuales puede no pasar la validación: si no se toca, el
     // formulario manda `keepLink` y el enlace se deja como está (`musicUrl: undefined` = sin cambio).

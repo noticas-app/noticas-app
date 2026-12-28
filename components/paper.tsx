@@ -10,6 +10,7 @@ import { LinkPending } from "./LinkPending";
 import { ReadReceipt } from "./ReadReceipt";
 import { LINK_CARD_LABEL, LinkMark } from "./LinkMark";
 import { PostageStamp, Postmark } from "./illustrations";
+import { IconPhoto } from "./icons";
 import { WaxSeal } from "./WaxSeal";
 
 function hash(id: string) {
@@ -72,6 +73,8 @@ export function NoteCard({
   // Recibida y sin abrir: se ve cerrada (y el contenido ni siquiera llega hasta aquí).
   const closed = isClosed(note, viewer.me.id);
   const sealedOpenWhen = note.kind === "abre_cuando" && closed;
+  // Sent without words: the card says so instead of showing an empty sheet.
+  const imageOnly = !closed && !note.content;
   const delivered = note.deliveredAt ?? note.createdAt;
   // eslint-disable-next-line react-hooks/purity -- marca de "recién llegada", se recalcula en cada render del servidor
   const fresh = unread && Date.now() - new Date(delivered).getTime() < FRESH_MS;
@@ -85,7 +88,7 @@ export function NoteCard({
       href={`/notica/${note.id}`}
       className={`group block rounded-[3px] outline-none ${fresh ? "fresh" : ""}`}
       style={paperVars(note.id, { maxTilt: mural ? 2.6 : 1.6 })}
-      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}${markKind ? `, ${LINK_CARD_LABEL[markKind]}` : ""}${receipt ? `, ${receiptLabel(receipt).toLowerCase()}` : ""}`}
+      aria-label={`${whoLabel(note, viewer)}, ${formatWhen(delivered)}${unread ? ", sin abrir" : ""}${imageOnly ? ", solo una imagen" : ""}${markKind ? `, ${LINK_CARD_LABEL[markKind]}` : ""}${receipt ? `, ${receiptLabel(receipt).toLowerCase()}` : ""}`}
       data-testid="note-card"
       data-unread={unread || undefined}
       data-style={note.paperStyle}
@@ -102,6 +105,8 @@ export function NoteCard({
             <SealedFace title={note.envelopeTitle ?? "Ábrelo cuando…"} />
           ) : closed ? (
             <ClosedFace style={note.paperStyle} />
+          ) : imageOnly ? (
+            <ImageFace />
           ) : (
             <p
               className={`note-text ink-text ${hand ? "hand text-[1.32rem] leading-[1.32]" : "print-text text-[1rem]"} ${mural ? "line-clamp-6" : "line-clamp-5"} whitespace-pre-line ${note.stamp !== "ninguna" ? "pr-10" : ""}`}
@@ -132,6 +137,16 @@ function SealedFace({ title }: { title: string }) {
     <div className="flex flex-1 flex-col items-start gap-2">
       <span className="meta text-[0.8125rem]">Un sobre para</span>
       <p className="font-serif text-[1.3rem] leading-snug text-ink">{title}</p>
+    </div>
+  );
+}
+
+/** A note that is only an image (lists do not sign file addresses, so no thumbnail). */
+function ImageFace() {
+  return (
+    <div className="flex flex-1 flex-col items-start gap-2 text-ink" data-testid="image-face">
+      <IconPhoto size={36} />
+      <p className="font-serif text-[1.15rem] leading-snug">Una imagen, sin palabras</p>
     </div>
   );
 }

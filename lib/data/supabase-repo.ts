@@ -10,7 +10,7 @@ import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, playlistNewsFromJso
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
-import { PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
+import { EMPTY_NOTE, NOT_A_DRAFT, PartialSaveError, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   Announcement, PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
@@ -388,7 +388,7 @@ export class SupabaseRepo implements Repo {
           if (readError) fail(readError, "No pudimos cargar tus noticas. Inténtalo nuevamente.");
           closed = !read;
         }
-        parent = { id: p.id, excerpt: closed ? "" : (p.content as string).slice(0, 140) };
+        parent = { id: p.id, excerpt: closed ? "" : (p.content as string).slice(0, 140), imageOnly: !closed && !p.content };
       }
     }
     return { ...summary, attachments, parent };
@@ -411,6 +411,14 @@ export class SupabaseRepo implements Repo {
       scheduled_at: input.scheduledAt,
       parent_note_id: input.parentNoteId,
     };
+    if (input.send && !input.content && !files.length) {
+      // Only a note that already has an image can be sent without words.
+      const stored = input.id ? await this.sb.from("note_attachments").select("id").eq("note_id", input.id).limit(1) : null;
+      if (stored?.error) fail(stored.error);
+      if (!stored?.data?.length) throw new RepoError("empty note", EMPTY_NOTE);
+    }
+    // A note that was already sent cannot lose its text before the new image is in.
+    const textAfterImages = Boolean(input.id) && !input.content && files.length > 0;
     // Con adjuntos, primero se guarda como borrador para poder subirlos
     // (la política de storage exige que la nota ya exista y sea propia).
     const firstStatus = input.send && !files.length ? "sent" : "draft";
@@ -421,7 +429,9 @@ export class SupabaseRepo implements Repo {
       const before = await this.sb.from("notes").select("status, delivered_at").eq("id", id).eq("space_id", v.spaceId).maybeSingle();
       if (before.error) fail(before.error);
       alreadyDelivered = before.data?.status === "sent" && new Date(before.data.delivered_at as string) <= new Date();
-      const { data, error } = await this.sb.from("notes").update({ ...base, ...(firstStatus === "sent" ? { status: "sent" } : {}) })
+      const patch: Partial<typeof base> = { ...base };
+      if (textAfterImages) delete patch.content;
+      const { data, error } = await this.sb.from("notes").update({ ...patch, ...(firstStatus === "sent" ? { status: "sent" } : {}) })
         .eq("id", id).eq("space_id", v.spaceId).select("id").maybeSingle();
       if (error) fail(error);
       if (!data) throw new RepoError("not found", "Esa notica no es tuya o ya no existe.");
@@ -433,31 +443,72 @@ export class SupabaseRepo implements Repo {
       id = data.id as string;
     }
 
-    for (const f of files) {
-      const path = `notes/${v.spaceId}/${id}/${crypto.randomUUID()}.${ext(f.mime)}`;
-      const up = await this.sb.storage.from(BUCKET).upload(path, f.bytes, { contentType: f.mime, upsert: false });
-      if (up.error) fail({ message: up.error.message }, "No pudimos subir la imagen. Inténtalo con otra más liviana.");
-      const { error } = await this.sb.from("note_attachments").insert({ note_id: id, storage_path: path, attachment_type: f.kind });
-      if (error) {
-        await this.sb.storage.from(BUCKET).remove([path]);
-        fail(error);
-      }
-    }
-
+    // From here the note exists: a failure says which one and what it already holds.
+    const imageIds: string[] = [];
+    // An insert without an answer may have gone through.
+    let unconfirmed = false;
     let deliveredAt: string | null = null;
-    if (input.send) {
-      if (firstStatus === "draft") {
-        const { error } = await this.sb.from("notes").update({ status: "sent" }).eq("id", id);
+    try {
+      for (const f of files) {
+        const path = `notes/${v.spaceId}/${id}/${crypto.randomUUID()}.${ext(f.mime)}`;
+        const up = await this.sb.storage.from(BUCKET).upload(path, f.bytes, { contentType: f.mime, upsert: false });
+        if (up.error) fail({ message: up.error.message }, "No pudimos subir la imagen. Inténtalo con otra más liviana.");
+        const { data, error } = await this.sb.from("note_attachments").insert({ note_id: id, storage_path: path, attachment_type: f.kind }).select("id").single();
+        if (error) {
+          // Only a refusal (it has a code) proves the file is not stored with the note.
+          if (error.code) await this.sb.storage.from(BUCKET).remove([path]);
+          else unconfirmed = true;
+          fail(error);
+        }
+        imageIds.push(data!.id as string);
+      }
+      if (textAfterImages) {
+        const { error } = await this.sb.from("notes").update({ content: input.content }).eq("id", id);
         if (error) fail(error);
       }
-      const { data } = await this.sb.from("notes").select("delivered_at").eq("id", id).single();
-      deliveredAt = (data?.delivered_at as string) ?? null;
-      if (!alreadyDelivered && deliveredAt && new Date(deliveredAt) <= new Date()) {
-        const partnerId = v.partner.id;
-        after(() => notifyOnce("notified_at", partnerId, "new_notes", { spaceId: v.spaceId, noteId: id! }));
+      if (input.send) {
+        if (firstStatus === "draft") {
+          const { error } = await this.sb.from("notes").update({ status: "sent" }).eq("id", id);
+          if (error) fail(error);
+        }
+        const { data } = await this.sb.from("notes").select("delivered_at").eq("id", id).single();
+        deliveredAt = (data?.delivered_at as string) ?? null;
       }
+    } catch (e) {
+      // A new note that was only an image and got none leaves no empty draft behind.
+      if (!input.id && !input.content && !imageIds.length && !unconfirmed) {
+        const { error } = await this.sb.from("notes").delete().eq("id", id);
+        if (!error) throw e;
+      }
+      throw new PartialSaveError(e, id!, imageIds);
     }
-    return { id: id!, deliveredAt };
+
+    if (!alreadyDelivered && deliveredAt && new Date(deliveredAt) <= new Date()) {
+      const partnerId = v.partner.id;
+      after(() => notifyOnce("notified_at", partnerId, "new_notes", { spaceId: v.spaceId, noteId: id! }));
+    }
+    return { id: id!, deliveredAt, imageIds };
+  }
+
+  async removeDraftImage(noteId: string, imageId: string) {
+    const v = this.open(await this.requireNoteHere(noteId));
+    const note = await this.sb.from("notes").select("author_id, status").eq("id", noteId).eq("space_id", v.spaceId).maybeSingle();
+    if (note.error) fail(note.error);
+    if (note.data?.author_id !== v.me.id || note.data.status !== "draft") throw new RepoError("not a draft", NOT_A_DRAFT);
+    const found = await this.sb.from("note_attachments").select("id, storage_path").eq("id", imageId).eq("note_id", noteId).maybeSingle();
+    if (found.error) fail(found.error);
+    // Already gone: nothing left to do.
+    if (found.data) await this.removeAttachment(noteId, found.data as { id: string; storage_path: string });
+  }
+
+  /**
+   * The row goes first, so the database rule can refuse before any file is lost.
+   * A file left behind by a failed cleanup is referenced by nothing.
+   */
+  private async removeAttachment(noteId: string, attachment: { id: string; storage_path: string }) {
+    const { error } = await this.sb.from("note_attachments").delete().eq("id", attachment.id).eq("note_id", noteId);
+    if (error) fail(error, "No pudimos quitar la imagen. Inténtalo nuevamente.");
+    await this.sb.storage.from(BUCKET).remove([attachment.storage_path]);
   }
 
   async editNote(input: NoteEditInput) {

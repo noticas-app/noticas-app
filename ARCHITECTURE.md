@@ -85,7 +85,7 @@ Basado en el modelo orientativo del brief, con estos ajustes:
 | Tabla `commitments` y funciones `propose_commitment`, `edit_commitment`, `withdraw_commitment`, `request_commitment_change`, `sign_commitment` | «Compromisos». El cliente solo tiene SELECT; todo cambio pasa por las funciones. |
 | Tabla `profile_cards` y función `save_profile_card` | «Nosotros». Una ficha por (espacio, persona), atada a `space_members` en cascada; cada quien escribe la suya. |
 
-Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatario, contenido obligatorio al enviar, título obligatorio en sobres. Índices para recibidas, enviadas, favoritos, adjuntos y avisos pendientes.
+Restricciones: longitudes máximas, `https://` en enlaces, autor ≠ destinatario, texto o al menos una imagen al enviar (no es un `check` sino el trigger `require_note_content`, sobre `notes` y `note_attachments`; una imagen cuenta solo si su archivo está en Storage), título obligatorio en sobres. Índices para recibidas, enviadas, favoritos, adjuntos y avisos pendientes.
 
 ## Nuestra playlist
 
