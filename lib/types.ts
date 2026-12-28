@@ -55,6 +55,15 @@ export const PAPER_STYLE_LABEL: Record<PaperStyle, string> = {
   cuaderno: "Hoja de cuaderno",
 };
 
+/** How each reaction looks. Only presentation: the database stores the key. */
+export const REACTION_EMOJI: Record<ReactionKind, string> = {
+  corazon: "❤️",
+  abrazo: "🤗",
+  sonrisa: "😊",
+  beso: "😘",
+  ternura: "🥰",
+};
+
 export const REACTION_LABEL: Record<ReactionKind, string> = {
   corazon: "Corazón",
   abrazo: "Abrazo",

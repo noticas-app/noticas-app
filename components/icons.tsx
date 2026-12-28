@@ -1,5 +1,4 @@
 import type { SVGProps } from "react";
-import type { ReactionKind } from "@/lib/types";
 
 // Iconos dibujados para Noticas: trazo de 1.75, puntas redondeadas, un
 // poquito irregulares, como hechos con bolígrafo.
@@ -94,21 +93,3 @@ export const IconPact = ({ size, ...p }: P) => (
 export const IconUs = ({ size, ...p }: P) => (
   <svg {...base(size)} {...p}><path d="M8.4 11.2a2.9 2.9 0 1 0 0-5.8 2.9 2.9 0 0 0 0 5.8z" /><path d="M3.4 19c.8-2.9 2.7-4.4 5-4.4s4.2 1.5 5 4.4" /><path d="M16 11.6a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" /><path d="M15.6 14.5c2.4-.2 4.2 1.2 5 3.9" /></svg>
 );
-
-// Reacciones: cinco gestos, sin contadores.
-export function ReactionIcon({ kind, size = 26, filled = false }: { kind: ReactionKind; size?: number; filled?: boolean }) {
-  const fill = filled ? "currentColor" : "none";
-  const props = base(size);
-  switch (kind) {
-    case "corazon":
-      return <svg {...props}><path d="M12 19.4c-4.9-3.2-8-6.3-8-9.6 0-2.6 1.9-4.3 4.1-4.3 1.6 0 3 .9 3.9 2.4.9-1.5 2.3-2.4 3.9-2.4 2.2 0 4.1 1.7 4.1 4.3 0 3.3-3.1 6.4-8 9.6z" fill={fill} /></svg>;
-    case "abrazo":
-      return <svg {...props}><circle cx="12" cy="6.6" r="2.4" fill={fill} /><path d="M4.4 11.6c2.6 3.6 4.9 5.4 7.6 5.4s5-1.8 7.6-5.4" /><path d="M7.4 20c1.4-1 3-1.5 4.6-1.5s3.2.5 4.6 1.5" /></svg>;
-    case "sonrisa":
-      return <svg {...props}><path d="M12 20c4.4 0 8-3.6 8-8s-3.6-8-8-8-8 3.6-8 8 3.6 8 8 8z" fill={filled ? "currentColor" : "none"} fillOpacity={filled ? 0.18 : 0} /><path d="M8.4 13.6c1 1.6 2.2 2.3 3.6 2.3s2.6-.7 3.6-2.3" /><path d="M9.2 9.6v.4M14.8 9.6v.4" strokeWidth={2.2} /></svg>;
-    case "beso":
-      return <svg {...props}><path d="M3.8 12.2c2.4-2.6 4.9-4 6.6-3.6.6.1 1.1.5 1.6 1 .5-.5 1-.9 1.6-1 1.7-.4 4.2 1 6.6 3.6-2.4 2.5-5.1 3.9-8.2 3.9s-5.8-1.4-8.2-3.9z" fill={fill} fillOpacity={filled ? 0.9 : 0} /><path d="M3.8 12.2c5.4.5 10.9.5 16.4 0" stroke={filled ? "var(--color-paper)" : "currentColor"} /></svg>;
-    case "ternura":
-      return <svg {...props}><path d="M12 20.2v-7.6" /><path d="M12 13c-.4-3.4-2.6-5.4-6.4-5.6.1 3.6 2.4 5.6 6.4 5.6z" fill={fill} fillOpacity={filled ? 0.5 : 0} /><path d="M12 11.4c.5-3.6 2.8-5.8 6.6-6-.2 3.8-2.6 5.9-6.6 6z" fill={fill} fillOpacity={filled ? 0.5 : 0} /></svg>;
-  }
-}

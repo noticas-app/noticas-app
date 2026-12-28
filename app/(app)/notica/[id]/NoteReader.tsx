@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition, ViewTransition } from "react";
 import { archiveNoteAction, deleteNoteAction, favoriteAction, openNoteAction, reactAction } from "@/app/actions";
-import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash, ReactionIcon } from "@/components/icons";
+import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash } from "@/components/icons";
 import { ClosedNote } from "@/components/ClosedNote";
 import { LinkPending } from "@/components/LinkPending";
 import { NoteSheet } from "@/components/NoteSheet";
@@ -17,7 +17,7 @@ import { feel } from "@/lib/feel";
 import type { Song, SongMeta } from "@/lib/song";
 import { editedLabel, type Receipt } from "@/lib/receipts";
 import { NoteInlineEditor } from "./NoteInlineEditor";
-import { REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type ReactionKind } from "@/lib/types";
+import { REACTION_EMOJI, REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type ReactionKind } from "@/lib/types";
 
 /*
  * Cómo se abre cada papel la primera vez (Emil: una sola animación
@@ -233,7 +233,7 @@ export function NoteReader({
 
       {!closed && !mine && !paused && note.status === "sent" && (
         <section aria-label="Responder con un gesto" className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Reacciones">
+          <div className="grid max-w-md grid-cols-5 gap-2" role="group" aria-label="Reacciones">
             {REACTIONS.map((k) => {
               const active = reaction === k;
               return (
@@ -242,9 +242,7 @@ export function NoteReader({
                   type="button"
                   onClick={() => react(k)}
                   aria-pressed={active}
-                  aria-label={REACTION_LABEL[k]}
-                  title={REACTION_LABEL[k]}
-                  className={`press grid size-12 place-items-center rounded-[14px] border bg-paper/80 shadow-[0_1px_0_rgb(84_62_40/.08)] ${active ? "border-terracota-ink text-terracota-ink" : "border-ink/12 text-ink-soft hover:text-ink"}`}
+                  className={`press flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] border py-1.5 shadow-[0_1px_0_rgb(84_62_40/.08)] ${active ? "border-terracota-ink bg-mantequilla/70 text-ink" : "border-ink/12 bg-paper/80 text-ink-soft hover:text-ink"}`}
                   data-testid={`react-${k}`}
                 >
                   {/* Como un sello de tinta: cae un poquito girado y se asienta. */}
@@ -255,8 +253,9 @@ export function NoteReader({
                     transition={{ type: "spring", duration: 0.32, bounce: 0.25 }}
                     className="grid place-items-center"
                   >
-                    <ReactionIcon kind={k} filled={active} size={24} />
+                    <span aria-hidden="true" className="text-[1.6rem] leading-none">{REACTION_EMOJI[k]}</span>
                   </motion.span>
+                  <span className="text-[0.72rem] leading-tight">{REACTION_LABEL[k]}</span>
                 </button>
               );
             })}
@@ -266,7 +265,7 @@ export function NoteReader({
 
       {mine && note.reaction && (
         <p className="flex items-center gap-2 text-[0.98rem]" data-testid="received-reaction">
-          <span className="text-terracota-ink"><ReactionIcon kind={note.reaction} filled size={22} /></span>
+          <span aria-hidden="true" className="text-[1.5rem] leading-none">{REACTION_EMOJI[note.reaction]}</span>
           {partnerName} {REACTION_PHRASE[note.reaction]}.
         </p>
       )}

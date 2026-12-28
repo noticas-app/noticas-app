@@ -179,7 +179,7 @@ test("en pausa se lee lo que se dijo, sin botones para responder", async ({ brow
   await expect(entry(laura.page, "youtube").getByTestId("song-partner-response")).toContainText("Sonrisa");
   // My own reaction stays visible, read-only, without its button.
   await ivan.page.goto("/playlist");
-  await expect(theirs.getByTestId("song-my-response")).toContainText("Tú: Sonrisa");
+  await expect(theirs.getByTestId("song-my-response")).toContainText(/Tú: .*Sonrisa/);
   for (const { page } of [laura, ivan]) {
     await page.goto("/playlist");
     await expect(page.getByTestId("playlist-paused")).toBeVisible();

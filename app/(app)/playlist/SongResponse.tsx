@@ -2,11 +2,10 @@
 
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { setSongCommentAction, setSongReactionAction } from "@/app/actions";
-import { ReactionIcon } from "@/components/icons";
 import { useToast } from "@/components/Toast";
 import { feel } from "@/lib/feel";
 import { clipCodePoints, SONG_COMMENT_MAX } from "@/lib/playlist";
-import { REACTION_LABEL, REACTIONS, type ReactionKind, type SongTarget } from "@/lib/types";
+import { REACTION_EMOJI, REACTION_LABEL, REACTIONS, type ReactionKind, type SongTarget } from "@/lib/types";
 
 type Response = { reaction: ReactionKind | null; comment: string | null };
 
@@ -15,13 +14,16 @@ const quiet = "press inline-flex min-h-11 items-center rounded-full px-2.5 text-
 /** One person's line: their reaction, their comment or both. */
 function Said({ who, reaction, comment, testId }: Response & { who: string; testId: string }) {
   return (
-    <p className="flex items-start gap-2 text-[0.92rem]" data-testid={testId}>
-      {reaction && <span className="mt-0.5 shrink-0 text-terracota-ink"><ReactionIcon kind={reaction} filled size={18} /></span>}
-      <span className="min-w-0 break-words">
-        <span className="text-ink-soft">{who}: </span>
-        {reaction && <span className={comment ? "visually-hidden" : ""}>{REACTION_LABEL[reaction]}{comment ? ". " : ""}</span>}
-        {comment}
-      </span>
+    <p className="min-w-0 break-words text-[0.92rem]" data-testid={testId}>
+      <span className="text-ink-soft">{who}: </span>
+      {reaction && (
+        <>
+          <span aria-hidden="true">{REACTION_EMOJI[reaction]} </span>
+          <span className="font-medium">{REACTION_LABEL[reaction]}</span>
+        </>
+      )}
+      {reaction && comment && <br />}
+      {comment}
     </p>
   );
 }
@@ -101,8 +103,8 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
       {(comment || shownReaction) && !open && <Said who="Tú" reaction={shownReaction} comment={comment} testId="song-my-response" />}
 
       {canRespond && !open && (
-        <div className="-ml-2 flex flex-wrap items-center gap-x-1">
-          <div className="flex" role="group" aria-label="Reaccionar a la canción">
+        <div className="flex flex-col gap-1">
+          <div className="grid grid-cols-5 gap-1" role="group" aria-label="Reaccionar a la canción">
             {REACTIONS.map((kind) => {
               const active = reaction === kind;
               return (
@@ -111,17 +113,16 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
                   type="button"
                   onClick={() => react(kind)}
                   aria-pressed={active}
-                  aria-label={REACTION_LABEL[kind]}
-                  title={REACTION_LABEL[kind]}
-                  className={`press grid size-11 place-items-center rounded-full ${active ? "bg-mantequilla/70 text-terracota-ink" : "text-ink-soft hover:text-ink"}`}
+                  className={`press flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] border py-1 ${active ? "border-terracota-ink bg-mantequilla/70 text-ink" : "border-ink/12 text-ink-soft hover:text-ink"}`}
                   data-testid={`song-react-${kind}`}
                 >
-                  <ReactionIcon kind={kind} filled={active} size={20} />
+                  <span aria-hidden="true" className="text-[1.5rem] leading-none">{REACTION_EMOJI[kind]}</span>
+                  <span className="text-[0.7rem] leading-tight">{REACTION_LABEL[kind]}</span>
                 </button>
               );
             })}
           </div>
-          <button ref={trigger} type="button" onClick={() => setDraft(comment ?? "")} className={quiet} data-testid="song-comment-open">
+          <button ref={trigger} type="button" onClick={() => setDraft(comment ?? "")} className={`${quiet} -ml-2 self-start`} data-testid="song-comment-open">
             {comment ? "Editar comentario" : "Comentar…"}
           </button>
         </div>
