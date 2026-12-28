@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { newSession, noHorizontalOverflow, openClosedNote, resetData, signIn } from "./helpers";
 
 /** Notes that are only an image, and drawing with a finger inside the composer. */
@@ -36,6 +36,14 @@ const inked = (page: Page) => canvas(page).evaluate((el) => {
   return n;
 });
 
+/** The card shows the picture itself, loaded. */
+async function expectPicture(card: Locator) {
+  const image = card.getByTestId("image-face").locator("img");
+  await image.scrollIntoViewIfNeeded();
+  await expect(image).toHaveAttribute("loading", "lazy");
+  await expect.poll(() => image.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+}
+
 /** Sends the note on screen and returns the path of the newest one written. */
 async function send(page: Page) {
   await page.getByTestId("send-note").click();
@@ -55,14 +63,25 @@ test("una notica de solo imagen se envía, llega y la imagen es la protagonista"
   await page.getByTestId("photo-input").setInputFiles(photo);
   await expect(page.getByAltText("Foto elegida")).toBeVisible();
   const href = await send(page);
-  await expect(page.getByTestId("note-card").first().getByTestId("image-face")).toContainText("Una imagen, sin palabras");
-  await expect(page.getByTestId("note-card").first()).toHaveAccessibleName(/solo una imagen/);
+  const card = page.getByTestId("note-card").first();
+  await expectPicture(card);
+  await expect(card).not.toContainText("sin palabras");
+  await expect(card.locator("footer")).toContainText("Para Laura");
+  await expect(card).toHaveAccessibleName(/solo una imagen/);
+  await noHorizontalOverflow(page);
+  await accessible(page);
 
   const { ctx, page: laura } = await newSession(browser, "laura");
   await laura.goto(href);
-  // Closed like any other: the image is not there before opening it.
+  // Closed like any other: the image is not there before opening it, in no list either.
   await expect(laura.getByTestId("closed-note")).toBeVisible();
   await expect(laura.getByAltText("Foto adjunta")).toHaveCount(0);
+  for (const list of ["/inicio", "/noticas"]) {
+    await laura.goto(list);
+    await expect(laura.locator(`a[href="${href}"]`).first()).toBeVisible();
+    await expect(laura.getByTestId("image-face")).toHaveCount(0);
+  }
+  await laura.goto(href);
   await openClosedNote(laura);
   const image = laura.getByTestId("image-only").getByAltText("Foto adjunta");
   await expect(image).toBeVisible();
@@ -72,9 +91,18 @@ test("una notica de solo imagen se envía, llega y la imagen es la protagonista"
   await accessible(laura);
 
   await laura.getByRole("link", { name: "Responder con otra notica" }).click();
-  await expect(laura.getByText("Respondiendo a una imagen.")).toBeVisible();
+  await expect(laura.getByText("Respondiendo a").getByRole("img", { name: "una imagen" })).toBeVisible();
+  await laura.getByTestId("note-content").fill("Qué linda");
+  await laura.getByTestId("send-note").click();
+  await laura.waitForURL("**/inicio");
+  await laura.goto("/noticas?ver=enviadas");
+  await laura.getByTestId("note-card").filter({ hasText: "Qué linda" }).click();
+  await expect(laura.getByRole("link", { name: "En respuesta a una imagen" }).getByRole("img")).toBeVisible();
   await laura.goto(href.replace("/notica/", "/recuerdos?desde="));
-  await expect(laura.getByText("Desde una notica que es solo una imagen.")).toBeVisible();
+  await expect(laura.getByText("Desde la notica").getByRole("img", { name: "una imagen" })).toBeVisible();
+  // Opened now, so her cards show the picture.
+  await laura.goto("/noticas");
+  await expectPicture(laura.locator(`a[href="${href}"]`));
   await ctx.close();
 });
 
@@ -173,7 +201,10 @@ test("un borrador de solo dibujo se guarda, se reconoce en la lista y se envía 
 
   await page.goto("/noticas?ver=borradores");
   const card = page.getByTestId("draft-card").first();
-  await expect(card).toContainText("Una imagen, sin palabras");
+  await expectPicture(card);
+  await expect(card).not.toContainText("sin palabras");
+  await expect(card).toHaveAccessibleName(/Borrador con una imagen/);
+  await accessible(page);
   await card.click();
   await expect(page.getByAltText("Dibujo guardado")).toBeVisible();
   const href = await send(page);
@@ -397,6 +428,37 @@ test.describe("con la red fallando", () => {
     await expect(card).toHaveCount(1);
     await page.goto((await card.getAttribute("href"))!);
     await expect(page.getByAltText("Foto adjunta")).toHaveCount(1);
+  });
+
+  test("si se pierde la respuesta del envío, guardar borrador no cambia la notica entregada", async ({ page }) => {
+    await compose(page, "Lo que sí se envió");
+    const content = page.getByTestId("note-content");
+    await page.getByRole("button", { name: "Guardar borrador" }).click();
+    await expect(page.getByAltText("Foto guardada")).toBeVisible();
+    await page.goto("/noticas?ver=borradores");
+    await page.getByTestId("draft-card").filter({ hasText: "Lo que sí se envió" }).click();
+    await expect(content).toHaveValue("Lo que sí se envió");
+
+    // It reaches the server; the answer never gets back.
+    let lost = true;
+    await page.route("**/escribir?**", async (route) => {
+      if (!lost || route.request().method() !== "POST") return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await expect(async () => {
+      await page.getByTestId("send-note").click();
+      await expect(page.getByTestId("editor-error")).toHaveText(FAILED, { timeout: 3000 });
+    }).toPass({ timeout: 20_000 });
+    lost = false;
+
+    await content.fill("Otra cosa");
+    await page.getByRole("button", { name: "Guardar borrador" }).click();
+    await expect(page.getByTestId("editor-error")).toContainText("Esa notica ya se envió");
+    await expect(content).toHaveValue("Otra cosa");
+    await page.goto("/noticas?ver=enviadas");
+    await expect(page.getByTestId("note-card").filter({ hasText: "Lo que sí se envió" })).toHaveCount(1);
+    await expect(page.getByText("Otra cosa")).toHaveCount(0);
   });
 });
 

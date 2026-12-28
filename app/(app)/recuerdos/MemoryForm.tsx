@@ -1,5 +1,6 @@
 "use client";
 
+import { NoteThumb } from "@/components/NoteThumb";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -9,7 +10,7 @@ import { shrinkImage } from "@/lib/shrink-image";
 
 const field = "mt-1.5 block min-h-12 w-full rounded-md border border-line bg-paper px-3.5 text-[1rem] outline-none focus:border-ink/40";
 
-export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; paused: boolean; fromNote: { id: string; excerpt: string; imageOnly: boolean } | null }) {
+export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; paused: boolean; fromNote: { id: string; excerpt: string; imageOnly: boolean; imageUrl: string | null } | null }) {
   // Si la pausa llega con el formulario abierto, no se cierra: se perdería lo escrito.
   const [open, setOpen] = useState(Boolean(fromNote) && !paused);
   const [pending, start] = useTransition();
@@ -60,7 +61,7 @@ export function MemoryForm({ spaceId, paused, fromNote }: { spaceId: string; pau
             {fromNote && (
               <>
                 <input type="hidden" name="noteId" value={fromNote.id} />
-                <p className="text-[0.9rem] text-ink-soft">{fromNote.excerpt ? `Desde la notica «${fromNote.excerpt}…»` : fromNote.imageOnly ? "Desde una notica que es solo una imagen." : "Desde una notica que aún no abres."}</p>
+                <p className="text-[0.9rem] text-ink-soft">{fromNote.excerpt ? `Desde la notica «${fromNote.excerpt}…»` : fromNote.imageOnly ? <>Desde la notica{" "}<NoteThumb url={fromNote.imageUrl} /></> : "Desde una notica que aún no abres."}</p>
               </>
             )}
             <label className="block text-[0.95rem]">Nombre del recuerdo

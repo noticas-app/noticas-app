@@ -9,6 +9,7 @@ import { archiveNoteAction, deleteNoteAction, favoriteAction, openNoteAction, re
 import { IconArchive, IconBack, IconMemories, IconPen, IconPin, IconReply, IconTrash } from "@/components/icons";
 import { ClosedNote } from "@/components/ClosedNote";
 import { LinkPending } from "@/components/LinkPending";
+import { NoteThumb } from "@/components/NoteThumb";
 import { NoteSheet } from "@/components/NoteSheet";
 import { OpeningEffect } from "@/components/OpeningEffect";
 import { ReadReceipt } from "@/components/ReadReceipt";
@@ -182,7 +183,7 @@ export function NoteReader({
         <Link href={`/notica/${note.parent.id}`} className="text-[0.92rem] text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink">
           {note.parent.excerpt
             ? <>En respuesta a «{note.parent.excerpt}{note.parent.excerpt.length >= 140 ? "…" : ""}»</>
-            : note.parent.imageOnly ? "En respuesta a una imagen" : "En respuesta a una notica que aún no abres"}
+            : note.parent.imageOnly ? <>En respuesta a{" "}<NoteThumb url={note.parent.imageUrl} /></> : "En respuesta a una notica que aún no abres"}
         </Link>
       )}
 

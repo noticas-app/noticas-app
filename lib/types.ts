@@ -157,6 +157,11 @@ export type NoteSummary = {
   isFavorite: boolean;
   reaction: ReactionKind | null; // la reacción de quien recibe
   hasAttachments: boolean;
+  /**
+   * Signed address of the picture of an image-only note, filled by
+   * `withImagePreviews` for the cards on screen. Never for an unopened one.
+   */
+  previewUrl?: string | null;
 };
 
 export type Attachment = { id: string; type: "photo" | "drawing"; url: string };
@@ -164,7 +169,7 @@ export type Attachment = { id: string; type: "photo" | "drawing"; url: string };
 export type NoteDetail = NoteSummary & {
   attachments: Attachment[];
   /** An empty `excerpt` is a note not yet opened, unless `imageOnly`. */
-  parent: { id: string; excerpt: string; imageOnly: boolean } | null;
+  parent: { id: string; excerpt: string; imageOnly: boolean; imageUrl: string | null } | null;
 };
 
 export type SealedNote = {

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { removeDraftImageAction, saveNoteAction } from "@/app/actions";
 import { IconBack, IconClose, IconDraw, IconEye, IconLink, IconPhoto } from "@/components/icons";
 import { NoteSheet } from "@/components/NoteSheet";
+import { NoteThumb } from "@/components/NoteThumb";
 import { LinkField } from "@/components/LinkField";
 import { OpeningEffect } from "@/components/OpeningEffect";
 import { PostageStamp, Signature } from "@/components/illustrations";
@@ -75,7 +76,7 @@ export function NoteEditor({
   partnerName: string;
   hasPartner: boolean;
   initial: EditorInitial | null;
-  parent: { id: string; excerpt: string; imageOnly: boolean } | null;
+  parent: { id: string; excerpt: string; imageOnly: boolean; imageUrl: string | null } | null;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -335,7 +336,7 @@ export function NoteEditor({
         <p className="border-l-0 text-[0.92rem] text-ink-soft">
           {parent.excerpt
             ? <>Respondiendo a: <span className="italic">«{parent.excerpt}{parent.excerpt.length >= 120 ? "…" : ""}»</span></>
-            : parent.imageOnly ? "Respondiendo a una imagen." : "Respondiendo a una notica que aún no abres."}
+            : parent.imageOnly ? <>Respondiendo a{" "}<NoteThumb url={parent.imageUrl} /></> : "Respondiendo a una notica que aún no abres."}
         </p>
       )}
 

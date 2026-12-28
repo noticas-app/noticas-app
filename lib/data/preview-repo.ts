@@ -9,7 +9,7 @@ import { PLAYLIST_PAGE, notePlaylistEntries, playlistFromRows, playlistRowsFor }
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
 import { startOfDayInBogota } from "../time";
-import { EMPTY_NOTE, NOT_A_DRAFT, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
+import { ALREADY_SENT, EMPTY_NOTE, NOT_A_DRAFT, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   PlaylistEntry, PlaylistNews, PlaylistPage, PlaylistSource, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
@@ -583,8 +583,20 @@ export class PreviewRepo implements Repo {
     return {
       ...summary,
       attachments: isClosed(summary, me) ? [] : store().attachments.filter((a) => a.noteId === id).map((a) => ({ id: a.id, type: a.type, url: a.url })),
-      parent: quoted ? { id: quoted.id, excerpt: quoted.content.slice(0, 140), imageOnly: !isClosed(quoted, me) && !quoted.content } : null,
+      parent: quoted ? {
+        id: quoted.id, excerpt: quoted.content.slice(0, 140), imageOnly: !isClosed(quoted, me) && !quoted.content,
+        imageUrl: !isClosed(quoted, me) && !quoted.content ? this.firstImage(quoted.id) : null,
+      } : null,
     };
+  }
+
+  private firstImage(noteId: string) {
+    return store().attachments.find((a) => a.noteId === noteId)?.url ?? null;
+  }
+
+  async withImagePreviews(notes: NoteSummary[]) {
+    const { me } = await this.ctx();
+    return notes.map((n) => (!n.content && n.hasAttachments && !isClosed(n, me) ? { ...n, previewUrl: this.firstImage(n.id) } : n));
   }
 
   async locateNote(id: string) {
@@ -604,6 +616,9 @@ export class PreviewRepo implements Repo {
     if (input.parentNoteId) {
       const parent = s.notes.find((x) => x.id === input.parentNoteId);
       if (!parent || parent.spaceId !== spaceId || !this.canSee(parent, me)) deny();
+    }
+    if (!input.send && s.notes.some((x) => x.id === input.id && x.authorId === me && x.status === "sent")) {
+      throw new RepoError("already sent", ALREADY_SENT);
     }
     // As the database trigger: a sent note has text or an image.
     const keepsSent = s.notes.some((x) => x.id === input.id && x.status === "sent");

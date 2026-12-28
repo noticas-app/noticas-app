@@ -27,7 +27,7 @@ export default async function MemoriesPage({ searchParams }: { searchParams: Pro
         <p className="mt-2 max-w-prose text-ink-soft">Un álbum de momentos que quieren guardar juntos, cuando les nazca.</p>
       </header>
 
-      <MemoryForm spaceId={viewer.spaceId} paused={viewer.space.paused} fromNote={fromNote ? { id: fromNote.id, excerpt: fromNote.content.slice(0, 90), imageOnly: !fromNote.content && fromNote.attachments.length > 0 } : null} />
+      <MemoryForm spaceId={viewer.spaceId} paused={viewer.space.paused} fromNote={fromNote ? { id: fromNote.id, excerpt: fromNote.content.slice(0, 90), imageOnly: !fromNote.content && fromNote.attachments.length > 0, imageUrl: fromNote.attachments[0]?.url ?? null } : null} />
 
       {viewer.partner && nudges ? (
         <p className="font-serif text-[1.15rem]" data-testid="nudges-total">

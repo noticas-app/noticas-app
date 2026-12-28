@@ -10,7 +10,7 @@ import { PLAYLIST_PAGE, playlistFetchSize, playlistFromRows, playlistNewsFromJso
 import { notifyOnce, notifyUser } from "../push";
 import { readActiveSpace } from "../space-cookies";
 import { summarizeSpaces } from "../spaces";
-import { EMPTY_NOTE, NOT_A_DRAFT, PartialSaveError, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
+import { ALREADY_SENT, EMPTY_NOTE, NOT_A_DRAFT, PartialSaveError, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
   Announcement, PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
@@ -362,6 +362,39 @@ export class SupabaseRepo implements Repo {
     return this.decorate(rows, v.me.id);
   }
 
+  async withImagePreviews(notes: NoteSummary[]): Promise<NoteSummary[]> {
+    try {
+      const v = await this.requireViewer();
+      const wanted = notes.filter((n) => !n.content && n.hasAttachments && !isClosed(n, v.me.id)).map((n) => n.id);
+      if (!wanted.length) return notes;
+      const urls = await this.signFirstImages(wanted);
+      return notes.map((n) => (urls.has(n.id) ? { ...n, previewUrl: urls.get(n.id) } : n));
+    } catch (e) {
+      quiet("note previews", e);
+      return notes;
+    }
+  }
+
+  /** Note id → signed address of its first image, in one query and one signing call. Failures leave it empty. */
+  private async signFirstImages(noteIds: string[]) {
+    const urls = new Map<string, string>();
+    const { data, error } = await this.sb.from("note_attachments").select("note_id, storage_path").in("note_id", noteIds).order("created_at");
+    if (error || !data?.length) {
+      if (error) quiet("note previews", error);
+      return urls;
+    }
+    const first = new Map<string, string>();
+    for (const a of data) if (!first.has(a.note_id as string)) first.set(a.note_id as string, a.storage_path as string);
+    const signed = await this.sb.storage.from(BUCKET).createSignedUrls([...first.values()], SIGNED_URL_TTL);
+    if (signed.error) quiet("note previews", signed.error);
+    const byPath = new Map((signed.data ?? []).map((s) => [s.path, s.signedUrl]));
+    for (const [noteId, path] of first) {
+      const url = byPath.get(path);
+      if (url) urls.set(noteId, url);
+    }
+    return urls;
+  }
+
   async getNote(id: string): Promise<NoteDetail | null> {
     const v = await this.requireViewer();
     const { data, error } = await this.sb.from("notes").select(NOTE_COLUMNS).eq("id", id).eq("space_id", v.spaceId).maybeSingle();
@@ -388,7 +421,9 @@ export class SupabaseRepo implements Repo {
           if (readError) fail(readError, "No pudimos cargar tus noticas. Inténtalo nuevamente.");
           closed = !read;
         }
-        parent = { id: p.id, excerpt: closed ? "" : (p.content as string).slice(0, 140), imageOnly: !closed && !p.content };
+        const imageOnly = !closed && !p.content;
+        const imageUrl = imageOnly ? (await this.signFirstImages([p.id as string]).catch(() => null))?.get(p.id as string) ?? null : null;
+        parent = { id: p.id, excerpt: closed ? "" : (p.content as string).slice(0, 140), imageOnly, imageUrl };
       }
     }
     return { ...summary, attachments, parent };
@@ -428,11 +463,16 @@ export class SupabaseRepo implements Repo {
     if (id) {
       const before = await this.sb.from("notes").select("status, delivered_at").eq("id", id).eq("space_id", v.spaceId).maybeSingle();
       if (before.error) fail(before.error);
+      // Also when the answer to a send was lost and the composer still thinks it has a draft.
+      if (!input.send && before.data?.status === "sent") throw new RepoError("already sent", ALREADY_SENT);
       alreadyDelivered = before.data?.status === "sent" && new Date(before.data.delivered_at as string) <= new Date();
       const patch: Partial<typeof base> = { ...base };
       if (textAfterImages) delete patch.content;
-      const { data, error } = await this.sb.from("notes").update({ ...patch, ...(firstStatus === "sent" ? { status: "sent" } : {}) })
-        .eq("id", id).eq("space_id", v.spaceId).select("id").maybeSingle();
+      let update = this.sb.from("notes").update({ ...patch, ...(firstStatus === "sent" ? { status: "sent" } : {}) })
+        .eq("id", id).eq("space_id", v.spaceId);
+      // In the same statement, so a send from elsewhere in between is not overwritten.
+      if (!input.send) update = update.eq("status", "draft");
+      const { data, error } = await update.select("id").maybeSingle();
       if (error) fail(error);
       if (!data) throw new RepoError("not found", "Esa notica no es tuya o ya no existe.");
     } else {
@@ -463,7 +503,9 @@ export class SupabaseRepo implements Repo {
         imageIds.push(data!.id as string);
       }
       if (textAfterImages) {
-        const { error } = await this.sb.from("notes").update({ content: input.content }).eq("id", id);
+        let update = this.sb.from("notes").update({ content: input.content }).eq("id", id);
+        if (!input.send) update = update.eq("status", "draft");
+        const { error } = await update;
         if (error) fail(error);
       }
       if (input.send) {

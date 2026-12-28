@@ -73,7 +73,7 @@ export function NoteCard({
   // Recibida y sin abrir: se ve cerrada (y el contenido ni siquiera llega hasta aquí).
   const closed = isClosed(note, viewer.me.id);
   const sealedOpenWhen = note.kind === "abre_cuando" && closed;
-  // Sent without words: the card says so instead of showing an empty sheet.
+  // Sent without words: the card shows the picture instead of an empty sheet.
   const imageOnly = !closed && !note.content;
   const delivered = note.deliveredAt ?? note.createdAt;
   // eslint-disable-next-line react-hooks/purity -- marca de "recién llegada", se recalcula en cada render del servidor
@@ -106,7 +106,7 @@ export function NoteCard({
           ) : closed ? (
             <ClosedFace style={note.paperStyle} />
           ) : imageOnly ? (
-            <ImageFace />
+            <ImageFace url={note.previewUrl} className={`${size === "lg" ? "h-56" : "h-40"} ${note.stamp !== "ninguna" ? "mt-6" : ""}`} />
           ) : (
             <p
               className={`note-text ink-text ${hand ? "hand text-[1.32rem] leading-[1.32]" : "print-text text-[1rem]"} ${mural ? "line-clamp-6" : "line-clamp-5"} whitespace-pre-line ${note.stamp !== "ninguna" ? "pr-10" : ""}`}
@@ -141,12 +141,21 @@ function SealedFace({ title }: { title: string }) {
   );
 }
 
-/** A note that is only an image (lists do not sign file addresses, so no thumbnail). */
-function ImageFace() {
+/**
+ * The picture of an image-only note, whole (a drawing is never cropped), in a
+ * fixed box so lazy loading does not move the list. Whoever uses it names it.
+ */
+export function ImageFace({ url, className = "h-40" }: { url?: string | null; className?: string }) {
   return (
-    <div className="flex flex-1 flex-col items-start gap-2 text-ink" data-testid="image-face">
-      <IconPhoto size={36} />
-      <p className="font-serif text-[1.15rem] leading-snug">Una imagen, sin palabras</p>
+    <div className={`flex w-full shrink-0 items-center justify-center ${className}`} data-testid="image-face">
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element -- signed, temporary Storage address
+        <img src={url} alt="" className="max-h-full max-w-full rounded-[3px] object-contain shadow-[var(--paper-shadow)]" loading="lazy" decoding="async" />
+      ) : (
+        <span className="grid size-full place-items-center rounded-[3px] bg-ink/5 text-ink/35" data-testid="image-placeholder">
+          <IconPhoto size={32} />
+        </span>
+      )}
     </div>
   );
 }

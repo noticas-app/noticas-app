@@ -11,7 +11,7 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
   const viewer = (await repo.getViewer())!;
   const editId = sp.editar ?? sp.borrador;
   let initial: EditorInitial | null = null;
-  let parent: { id: string; excerpt: string; imageOnly: boolean } | null = null;
+  let parent: { id: string; excerpt: string; imageOnly: boolean; imageUrl: string | null } | null = null;
 
   if (editId) {
     const note = await repo.getNote(editId);
@@ -42,7 +42,7 @@ export default async function WritePage({ searchParams }: { searchParams: Promis
     const p = await repo.getNote(sp.responder);
     // Responder desde otro espacio no debe volverse una notica para otra persona.
     if (!p && (await repo.locateNote(sp.responder))) redirect(`/notica/${sp.responder}`);
-    if (p) parent = { id: p.id, excerpt: p.content.slice(0, 120), imageOnly: !p.content && p.attachments.length > 0 };
+    if (p) parent = { id: p.id, excerpt: p.content.slice(0, 120), imageOnly: !p.content && p.attachments.length > 0, imageUrl: p.attachments[0]?.url ?? null };
   } else if (sp.tipo === "abre_cuando" || sp.tipo === "del_dia") {
     initial = {
       id: null, content: "", paperColor: sp.tipo === "abre_cuando" ? "lavanda" : "rosa", paperStyle: sp.tipo === "abre_cuando" ? "carta" : "postit", ink: "grafito", stamp: "ninguna", openingEffect: "ninguno", signed: true, kind: sp.tipo,

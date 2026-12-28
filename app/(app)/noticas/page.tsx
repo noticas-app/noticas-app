@@ -4,7 +4,7 @@ import { IlluBox, IlluEnvelope, IlluPencilNote } from "@/components/illustration
 import { IndexTabs } from "@/components/IndexTabs";
 import { LinkPending } from "@/components/LinkPending";
 import { NoteWall } from "@/components/NoteWall";
-import { Envelope } from "@/components/paper";
+import { Envelope, ImageFace } from "@/components/paper";
 import { ViewToggle } from "@/components/ViewToggle";
 import { getSensory } from "@/lib/sensory-server";
 import { getRepo } from "@/lib/data";
@@ -36,12 +36,14 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
   const viewer = (await repo.getViewer())!;
   const prefs = await getSensory();
 
-  const notes =
+  const found =
     tab === "recibidas" ? await repo.listReceived({ limit: 200 })
     : tab === "enviadas" ? await repo.listSent({ limit: 200 })
     : tab === "borradores" ? await repo.listDrafts()
     : tab === "archivo" ? await repo.listSent({ archived: true, limit: 200 })
     : [...(await repo.listReceived({ limit: 200 })), ...(await repo.listSent({ limit: 200 }))].filter((n) => n.kind === "abre_cuando");
+  // Envelopes never show what is inside, so nothing is signed for them.
+  const notes = tab === "sobres" ? found : await repo.withImagePreviews(found);
 
   return (
     <div className="flex flex-col gap-7">
@@ -90,7 +92,14 @@ export default async function NotesPage({ searchParams }: { searchParams: Promis
           {notes.map((n) => (
             <li key={n.id}>
               <Link href={`/escribir?borrador=${n.id}`} className={`paper p-${n.paperStyle} paper-${n.paperColor} press block min-h-32 p-5 opacity-90`} data-testid="draft-card">
-                <p className="print-text line-clamp-4 text-ink">{n.content || (n.hasAttachments ? "Una imagen, sin palabras" : "Sin texto todavía")}</p>
+                {!n.content && n.hasAttachments ? (
+                  <>
+                    <ImageFace url={n.previewUrl} />
+                    <span className="visually-hidden">Borrador con una imagen.</span>
+                  </>
+                ) : (
+                  <p className="print-text line-clamp-4 text-ink">{n.content || "Sin texto todavía"}</p>
+                )}
                 <p className="meta mt-3 text-[0.8125rem]">Guardado {formatWhen(n.updatedAt)}</p>
                 <LinkPending />
               </Link>

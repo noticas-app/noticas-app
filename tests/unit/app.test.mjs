@@ -98,7 +98,7 @@ const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileC
 const { PreviewRepo, PREVIEW_USERS, resetPreview } = await import('../../lib/data/preview-repo.ts');
 const { announcementFromRow } = await import('../../lib/announcement.ts');
 const { parseStrokes, DRAW_INKS, DRAW_WIDTHS } = await import('../../lib/drawing.ts');
-const { EMPTY_NOTE, PartialSaveError, SAVE_FAILED } = await import('../../lib/data/repo.ts');
+const { ALREADY_SENT, EMPTY_NOTE, PartialSaveError, SAVE_FAILED } = await import('../../lib/data/repo.ts');
 const { mergeExtras } = await import('../../lib/card.ts');
 
 /** Cliente falso: filtra filas en memoria y anota cada consulta. */
@@ -2606,7 +2606,7 @@ test('vista previa: una notica de solo imagen se envía, llega cerrada y abre co
   const opened = await laura.getNote(id);
   assert.deepEqual([opened.content, opened.hasAttachments, opened.attachments.length], ['', true, 1]);
   const { id: reply } = await laura.saveNote({ ...draft, spaceId, parentNoteId: id }, []);
-  assert.deepEqual((await laura.getNote(reply)).parent, { id, excerpt: '', imageOnly: true });
+  assert.deepEqual((await laura.getNote(reply)).parent, { id, excerpt: '', imageOnly: true, imageUrl: opened.attachments[0].url });
 });
 
 test('vista previa: el texto se puede quitar solo si queda una imagen', async () => {
@@ -2796,4 +2796,100 @@ test('vista previa: un borrador conserva sus imágenes, otra notica no lo toca y
 
   const sent = await ivan.saveNote({ ...input, send: true }, [DRAWING]);
   await assert.rejects(ivan.removeDraftImage(sent.id, sent.imageIds[0]), said(/de tus borradores/));
+});
+
+// ---- Previews of image-only notes, and draft saves on notes that already left.
+
+const listed = (id, extra = {}) => ({ id, content: '', hasAttachments: true, authorId: ME, recipientId: 'bea', isRead: false, ...extra });
+const pictures = (...noteIds) => noteIds.map((note, i) => ({ id: `img-${i}`, note_id: note, storage_path: `notes/b/${note}/${i}.png` }));
+
+test('miniaturas: una consulta y una firma, solo para las de solo imagen que ya se pueden ver', async () => {
+  const client = world();
+  client.tables.note_attachments = pictures('mia', 'mia', 'abierta', 'cerrada', 'con-texto');
+  const signed = [];
+  client.storage.from = () => ({
+    createSignedUrls: async (paths) => { signed.push(paths); return { data: paths.map((path) => ({ path, signedUrl: `https://firmada/${path}` })) }; },
+  });
+  const repo = await SupabaseRepo.create();
+  client.log.length = 0;
+  const out = await repo.withImagePreviews([
+    listed('mia'),
+    listed('abierta', { authorId: 'bea', recipientId: ME, isRead: true }),
+    listed('cerrada', { authorId: 'bea', recipientId: ME }),
+    listed('con-texto', { content: 'Hola' }),
+  ]);
+  assert.deepEqual(out.map((n) => n.previewUrl), ['https://firmada/notes/b/mia/0.png', 'https://firmada/notes/b/abierta/2.png', undefined, undefined]);
+  assert.deepEqual(signed, [['notes/b/mia/0.png', 'notes/b/abierta/2.png']]);
+  const reads = client.log.filter((q) => q.table === 'note_attachments');
+  assert.deepEqual([reads.length, reads[0].filters[0][2]], [1, ['mia', 'abierta']]);
+
+  client.log.length = 0;
+  await repo.withImagePreviews([listed('cerrada', { authorId: 'bea', recipientId: ME }), listed('x', { content: 'Hola' })]);
+  assert.deepEqual([client.log.filter((q) => q.table === 'note_attachments').length, signed.length], [0, 1]);
+});
+
+test('miniaturas: si la firma falla, la lista queda como estaba', async () => {
+  const client = world();
+  client.tables.note_attachments = pictures('mia');
+  const repo = await SupabaseRepo.create();
+  const notes = [listed('mia')];
+  for (const createSignedUrls of [async () => ({ data: null, error: { message: 'sin red' } }), async () => { throw new Error('sin red'); }]) {
+    client.storage.from = () => ({ createSignedUrls });
+    assert.deepEqual(await repo.withImagePreviews(notes), notes);
+  }
+});
+
+test('guardar borrador: no toca una notica enviada ni programada, que sí se siguen pudiendo editar', async () => {
+  const w = remembering();
+  w.client.tables.notes.push(
+    mine({ id: 'programada', space_id: B, content: 'Para luego', delivered_at: '2999-01-01T00:00:00Z' }),
+    mine({ id: 'pendiente', space_id: B, content: 'Sin enviar', status: 'draft', delivered_at: null }),
+  );
+  const repo = await SupabaseRepo.create();
+  for (const id of ['nota-b', 'programada']) {
+    w.client.log.length = 0;
+    await assert.rejects(repo.saveNote({ ...draft, spaceId: B, id, content: 'Otra cosa', send: false }, [DRAWING]), (e) => e.userMessage === ALREADY_SENT);
+    assert.deepEqual(writes(w.client), []);
+  }
+  assert.equal(w.files.size, 0);
+
+  await repo.saveNote({ ...draft, spaceId: B, id: 'programada', content: 'Cambiada', send: true }, []);
+  await repo.editNote({ spaceId: B, id: 'nota-b', content: 'Editada' });
+  const text = (id) => w.client.tables.notes.find((n) => n.id === id).content;
+  assert.deepEqual([text('programada'), text('nota-b')], ['Cambiada', 'Editada']);
+
+  // A draft still saves, and only while it is a draft: the update says so itself.
+  w.client.log.length = 0;
+  await repo.saveNote({ ...draft, spaceId: B, id: 'pendiente', content: 'Más', send: false }, []);
+  const [update] = writes(w.client);
+  assert.ok(update.filters.some(([op, column, value]) => op === 'eq' && column === 'status' && value === 'draft'));
+  assert.equal(text('pendiente'), 'Más');
+});
+
+test('vista previa: la miniatura llega al abrir, y guardar borrador no toca lo enviado', async () => {
+  resetPreview('empty');
+  let ivan = await previewAs('ivan');
+  const spaceId = (await ivan.getViewer()).spaceId;
+  const input = { ...draft, spaceId, content: '', send: true };
+  const { id } = await ivan.saveNote(input, [PHOTO]);
+  const [own] = await ivan.withImagePreviews(await ivan.listSent());
+  assert.match(own.previewUrl, /^data:image\//);
+
+  const laura = await previewAs('laura');
+  const [closed] = await laura.withImagePreviews(await laura.listReceived());
+  assert.deepEqual([closed.id, closed.previewUrl ?? null], [id, null]);
+  await laura.markRead(id);
+  const [open] = await laura.withImagePreviews(await laura.listReceived());
+  assert.equal(open.previewUrl, own.previewUrl);
+
+  ivan = await previewAs('ivan');
+  const later = new Date(Date.now() + 3600e3).toISOString();
+  const scheduled = await ivan.saveNote({ ...input, content: 'Para luego', scheduledAt: later }, []);
+  for (const noteId of [id, scheduled.id]) {
+    const before = JSON.stringify(await ivan.getNote(noteId));
+    await assert.rejects(ivan.saveNote({ ...input, id: noteId, content: 'Otra', send: false }, [DRAWING]), (e) => e.userMessage === ALREADY_SENT);
+    assert.equal(JSON.stringify(await ivan.getNote(noteId)), before);
+  }
+  await ivan.saveNote({ ...input, id: scheduled.id, content: 'Cambiada', scheduledAt: later }, []);
+  assert.equal((await ivan.getNote(scheduled.id)).content, 'Cambiada');
 });

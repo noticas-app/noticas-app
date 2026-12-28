@@ -41,13 +41,17 @@ export default async function HomePage() {
   const partner = viewer.partner?.displayName ?? "tu persona";
   const ambient = ambientAt();
 
-  const delDia = received.find((n) => n.kind === "del_dia" && isToday(n.deliveredAt)) ?? null;
-  const unread = received.filter((n) => !n.isRead && n.id !== delDia?.id);
-  const shown = new Set([delDia?.id, ...unread.map((n) => n.id)]);
-  const recent = [...received, ...sent]
+  const featured = received.find((n) => n.kind === "del_dia" && isToday(n.deliveredAt)) ?? null;
+  const unread = received.filter((n) => !n.isRead && n.id !== featured?.id);
+  const shown = new Set([featured?.id, ...unread.map((n) => n.id)]);
+  const latest = [...received, ...sent]
     .filter((n) => !shown.has(n.id))
     .sort((a, b) => (b.deliveredAt ?? b.createdAt).localeCompare(a.deliveredAt ?? a.createdAt))
     .slice(0, 8);
+  // One batch for the cards on screen; unopened ones are left as they are.
+  const previewed = await repo.withImagePreviews([...(featured ? [featured] : []), ...latest]);
+  const delDia = featured ? previewed[0] : null;
+  const recent = featured ? previewed.slice(1) : previewed;
   const hasOpenWhen = received.some((n) => n.kind === "abre_cuando");
   const empty = !received.length && !sent.length && !sealed.length;
 

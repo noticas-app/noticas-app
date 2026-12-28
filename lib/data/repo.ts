@@ -48,6 +48,11 @@ export interface Repo {
   unreadNotes(): Promise<UnreadNotes | null>;
   listFavorites(): Promise<NoteSummary[]>;
   getNote(id: string): Promise<NoteDetail | null>;
+  /**
+   * The same notes, with `previewUrl` on the opened ones that are only an image.
+   * One batch for what is about to be shown; never throws.
+   */
+  withImagePreviews(notes: NoteSummary[]): Promise<NoteSummary[]>;
 
   /** `imageIds` follow the order of `files`. */
   saveNote(input: NoteInput, files: UploadFile[]): Promise<{ id: string; deliveredAt: string | null; imageIds: string[] }>;
@@ -157,6 +162,9 @@ export const PAUSED_SPACE = "Este espacio está en pausa: por ahora no se puede 
 
 /** Same wording as the database trigger that enforces the rule. */
 export const EMPTY_NOTE = "Una notica enviada necesita un texto o una imagen.";
+
+/** A draft save must not touch a note that already left (delivered or scheduled). */
+export const ALREADY_SENT = "Esa notica ya se envió, así que no se guarda como borrador. Ábrela desde tus noticas para cambiarla.";
 
 export const NOT_A_DRAFT = "Solo puedes quitar imágenes de tus borradores.";
 

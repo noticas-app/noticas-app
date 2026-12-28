@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Cositas que quiero guardar" };
 export default async function FavoritesPage() {
   const repo = await getRepo();
   const viewer = (await repo.getViewer())!;
-  const [favorites, prefs] = await Promise.all([repo.listFavorites(), getSensory()]);
+  const [favorites, prefs] = await Promise.all([repo.listFavorites().then((notes) => repo.withImagePreviews(notes)), getSensory()]);
 
   return (
     <div className="flex flex-col gap-7">
