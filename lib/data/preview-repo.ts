@@ -12,7 +12,7 @@ import { startOfDayInBogota } from "../time";
 import { ALREADY_SENT, EMPTY_NOTE, NOT_A_DRAFT, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  PlaylistEntry, PlaylistNews, PlaylistPage, PlaylistSource, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
+  NoteReactionKind, PlaylistEntry, PlaylistNews, PlaylistPage, PlaylistSource, ReactionKind, SealedNote, SongReactionKind, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   Commitment, CommitmentEdit, CommitmentInput, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -69,7 +69,7 @@ type Store = {
   announcements: (Announcement & { userId: string; createdAt: string; seenAt: string | null })[];
   dedications: (InSpace & { id: string; authorId: string; musicUrl: string; message: string | null; createdAt: string })[];
   /** Like song_feedback and song_listens: one row per person and song, with the link it refers to. */
-  songFeedback: (PSong & { reaction: ReactionKind | null; reactedAt: string | null; comment: string | null; commentedAt: string | null })[];
+  songFeedback: (PSong & { reaction: SongReactionKind | null; reactedAt: string | null; comment: string | null; commentedAt: string | null })[];
   songListens: PSong[];
   /** "space:person" -> how far they have seen the playlist (playlist_visits). */
   playlistVisits: Map<string, string>;
@@ -142,6 +142,7 @@ export function seedStore(kind: "demo" | "empty" = "demo"): Store {
   // enviadas de Iván siguen sin abrir (solo «enviada»).
   s.reads.set(`${a.id}:${L}`, { at: ago(48), shared: true });
   s.reads.set(`${b.id}:${I}`, { at: ago(29), shared: true });
+  // A reaction from before the current six: it has to keep showing.
   s.reactions.set(a.id, "sonrisa");
   s.favs.add(`${a.id}:${L}`);
   s.nudges.push({ spaceId: SPACE_ID, from: I, to: L, at: ago(0.6) });
@@ -744,7 +745,7 @@ export class PreviewRepo implements Repo {
     }
   }
 
-  async setReaction(id: string, reaction: ReactionKind | null) {
+  async setReaction(id: string, reaction: NoteReactionKind | null) {
     await this.write();
     await this.requireReceived(id);
     if (reaction) store().reactions.set(id, reaction); else store().reactions.delete(id);
@@ -1088,7 +1089,7 @@ export class PreviewRepo implements Repo {
   }
 
   /** Like write_song_feedback(): changes one of the two without overwriting the other. */
-  private async writeSongFeedback(target: SongTarget, patch: { reaction: ReactionKind | null } | { comment: string | null }) {
+  private async writeSongFeedback(target: SongTarget, patch: { reaction: SongReactionKind | null } | { comment: string | null }) {
     const { me, spaceId } = await this.ctx(target.spaceId);
     const song = this.songFor(me, spaceId, target.source, target.id);
     if (!song) throw new RepoError("not found", "Esa canción ya no está en la playlist.");
@@ -1115,7 +1116,7 @@ export class PreviewRepo implements Repo {
     this.touch();
   }
 
-  async setSongReaction(song: SongTarget, reaction: ReactionKind | null) {
+  async setSongReaction(song: SongTarget, reaction: SongReactionKind | null) {
     await this.writeSongFeedback(song, { reaction });
   }
 

@@ -43,6 +43,7 @@ Opción B, sin CLI: abre **SQL Editor** y ejecuta, en este orden, el contenido d
 13. `supabase/migrations/20261224000003_nosotros_campos.sql`
 14. `supabase/migrations/20261228000000_canciones_reacciones.sql`
 15. `supabase/migrations/20261229000000_noticas_solo_imagen.sql`
+16. `supabase/migrations/20261230000000_noticas_reacciones.sql`
 
 No ejecutes `supabase/local-shim/`: es solo para pruebas locales y Supabase ya trae esas piezas.
 
@@ -62,6 +63,7 @@ En este orden:
 1. octies. Ejecuta `20261224000003_nosotros_campos.sql` **antes** de publicar la versión con los apartados nuevos de «Nosotros»: sin ella la ficha abre, pero guardar cualquiera de esos campos falla. Solo redefine `is_valid_card_fields` con 14 claves más; no toca datos, tablas, políticas ni permisos, y las fichas ya guardadas siguen siendo válidas. La versión anterior de la app sigue funcionando con la base ya migrada.
 1. nonies. Ejecuta `20261228000000_canciones_reacciones.sql` **justo antes** de publicar la versión con las respuestas a las canciones: sin ella la playlist abre como antes, sin reacciones, comentarios ni pendientes. Es solo aditiva (cuatro tablas nuevas y sus funciones; redefine `export_my_data` sin quitar nada de lo que ya devolvía) y no toca ninguna fila, tabla ni política existente. Lo anterior a su ejecución no aparece como pendiente; una canción dedicada entre la migración y la publicación sí. La versión anterior de la app sigue funcionando con la base ya migrada. Va dentro de `begin; … commit;`: pégalo entero.
 1. decies. Ejecuta `20261229000000_noticas_solo_imagen.sql` **antes** de publicar la versión con las noticas de solo imagen: sin ella, enviar una sin texto falla y queda como borrador. Cambia la regla «una notica enviada tiene texto» por «texto o al menos una imagen»: crea el trigger `require_note_content` en `notes` y `note_attachments` y quita la restricción `notes_sent_has_content`. No toca filas, columnas, políticas ni permisos existentes. La versión anterior de la app sigue funcionando con la base ya migrada. Va dentro de `begin; … commit;`: o se aplica entera o no se aplica.
+1. undecies. Ejecuta `20261230000000_noticas_reacciones.sql` **antes** de publicar la versión con las seis reacciones de las noticas: sin ella, reaccionar a una notica falla. Solo añade seis valores al tipo `reaction_kind`: no cambia ni borra filas, y las canciones siguen igual. La versión anterior de la app sigue funcionando con la base ya migrada, pero no sabe mostrar una reacción nueva: evita volver a ella después de publicar. Va dentro de `begin; … commit;`: pégalo entero.
 2. Define `CRON_SECRET` en Vercel (una cadena aleatoria de 32 caracteres o más). Sin ella no se purga nada.
 3. Publica el código nuevo. `vercel.json` registra la purga diaria.
 4. Solo entonces activa el registro (sección 3) y publica la app de Google (sección 4.4).

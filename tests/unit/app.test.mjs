@@ -91,7 +91,7 @@ const { lookupTikTokShort, resolveTikTokShort } = await import('../../lib/tiktok
 const { fetchSongMeta } = await import('../../lib/song-meta.ts');
 const { dedicationSchema, songCommentSchema, songTargetSchema } = await import('../../lib/validation.ts');
 const { playlistSong, noteMessage, notePlaylistEntries, playlistRowsFor, playlistFromRows, playlistLimit, playlistFetchSize, clipCodePoints, songResponsesFromJson, playlistNewsFromJson, PLAYLIST_PAGE, PLAYLIST_MAX, PLAYLIST_FETCH_MAX, SONG_COMMENT_MAX } = await import('../../lib/playlist.ts');
-const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction, setSongReactionAction, setSongCommentAction, markSongHeardAction, markPlaylistSeenAction, saveNoteAction } = await import('../../app/actions.ts');
+const { dedicateSongAction, deleteDedicationAction, markAnnouncementSeenAction, proposeCommitmentAction, editCommitmentAction, withdrawCommitmentAction, requestCommitmentChangeAction, signCommitmentAction, saveProfileCardAction, reactAction, setSongReactionAction, setSongCommentAction, markSongHeardAction, markPlaylistSeenAction, saveNoteAction } = await import('../../app/actions.ts');
 const { pendingFor, COMMITMENT_TITLE_MAX, COMMITMENT_DETAIL_MAX, COMMITMENT_CHANGE_MAX } = await import('../../lib/commitments.ts');
 const { CARD_GROUPS, CARD_SHORT_MAX, CARD_LONG_MAX, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX } = await import('../../lib/card.ts');
 const { commitmentSchema, commitmentSignSchema, commitmentChangeSchema, profileCardSchema } = await import('../../lib/validation.ts');
@@ -2465,6 +2465,42 @@ test('acción: las respuestas se validan antes de tocar el repositorio y escucha
   assert.equal((await markPlaylistSeenAction(SPACE_ID, '2026-12-28T10:00:00.123456+00:00')).ok, true);
   assert.deepEqual(calls, [['heard', song], ['reaction', song, null], ['comment', song, 'Linda'], ['seen', SPACE_ID, '2026-12-28T10:00:00.123456+00:00']]);
   assert.equal(globalThis.fake.revalidated.length, 3);
+});
+
+test('acción: una notica solo acepta las seis reacciones nuevas y una canción solo las cinco de siempre', async () => {
+  const calls = [];
+  const log = (name) => async (...args) => { calls.push([name, ...args]); };
+  globalThis.fake = { repo: { setReaction: log('note'), setSongReaction: log('song') }, revalidated: [] };
+  const song = { spaceId: SPACE_ID, source: 'note', id: SONG_ID };
+  const old = ['corazon', 'abrazo', 'sonrisa', 'beso', 'ternura'];
+  const current = ['me_encanta', 'me_gusta', 'me_divierte', 'me_entristece', 'me_enoja', 'me_diablito'];
+
+  for (const bad of [...old, 'otra', '']) assert.equal((await reactAction(SONG_ID, bad)).ok, false, `notica: ${bad}`);
+  for (const bad of [...current, 'otra', '']) assert.equal((await setSongReactionAction(song, bad)).ok, false, `canción: ${bad}`);
+  assert.deepEqual(calls, []);
+
+  for (const kind of [...current, null]) assert.equal((await reactAction(SONG_ID, kind)).ok, true, `notica: ${kind}`);
+  for (const kind of [...old, null]) assert.equal((await setSongReactionAction(song, kind)).ok, true, `canción: ${kind}`);
+  assert.deepEqual(calls, [
+    ...[...current, null].map((kind) => ['note', SONG_ID, kind]),
+    ...[...old, null].map((kind) => ['song', song, kind]),
+  ]);
+  // Lo mismo al leer: una clave de notica en una canción se descarta.
+  const row = { source: 'note', song_id: 'n', user_id: 'u', reaction: 'me_encanta', comment: null };
+  assert.deepEqual(songResponsesFromJson({ feedback: [row], heard: [] }).feedback, []);
+});
+
+test('vista previa: una reacción guardada antes se sigue leyendo hasta que se cambia por una nueva', async () => {
+  resetPreview('demo');
+  const laura = await previewAs('laura');
+  const id = (await laura.listReceived()).find((n) => n.reaction)?.id;
+  assert.ok(id, 'la demo trae una notica con reacción anterior');
+  assert.equal((await laura.getNote(id)).reaction, 'sonrisa');
+  await laura.setReaction(id, 'me_diablito');
+  assert.equal((await laura.getNote(id)).reaction, 'me_diablito');
+  await laura.setReaction(id, null);
+  assert.equal((await laura.getNote(id)).reaction, null);
+  resetPreview('demo');
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));

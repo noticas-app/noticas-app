@@ -13,7 +13,7 @@ import { summarizeSpaces } from "../spaces";
 import { ALREADY_SENT, EMPTY_NOTE, NOT_A_DRAFT, PartialSaveError, PAUSED_SPACE, RepoError, STALE_SPACE, type Repo } from "./repo";
 import type {
   DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  Announcement, PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
+  Announcement, NoteReactionKind, PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongReactionKind, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   CardExtra, Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -598,7 +598,7 @@ export class SupabaseRepo implements Repo {
     if (error) fail(error, "No pudimos abrirla. Inténtalo nuevamente.");
   }
 
-  async setReaction(id: string, reaction: ReactionKind | null) {
+  async setReaction(id: string, reaction: NoteReactionKind | null) {
     const v = this.open(await this.requireNoteHere(id));
     if (!reaction) {
       const { error } = await this.sb.from("note_reactions").delete().eq("note_id", id).eq("user_id", v.me.id);
@@ -858,7 +858,7 @@ export class SupabaseRepo implements Repo {
     }
   }
 
-  async setSongReaction(song: SongTarget, reaction: ReactionKind | null) {
+  async setSongReaction(song: SongTarget, reaction: SongReactionKind | null) {
     const v = await this.requireSpace(song.spaceId);
     const { error } = await this.sb.rpc("set_song_reaction", { p_space: v.spaceId, p_source: song.source, p_song: song.id, p_reaction: reaction });
     if (error) fail(error, "No pudimos guardar tu reacción. Inténtalo nuevamente.");

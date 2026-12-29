@@ -18,7 +18,7 @@ const PREF: Record<PushKind, PrefColumn> = {
 // para que nada sensible aparezca en la pantalla bloqueada.
 const COPY: Record<PushKind, { title: string; body: string; to: "inicio" | "enviadas" | "vales" }> = {
   new_notes: { title: "Noticas", body: "Te dejaron una notica.", to: "inicio" },
-  reactions: { title: "Noticas", body: "Alguien respondió a tu notica con cariño.", to: "enviadas" },
+  reactions: { title: "Noticas", body: "Alguien reaccionó a tu notica.", to: "enviadas" },
   surprises: { title: "Noticas", body: "Una pequeña sorpresa ya se puede abrir.", to: "inicio" },
   thinking_of_you: { title: "Noticas", body: "Alguien pensó en ti.", to: "inicio" },
   voucher: { title: "Noticas", body: "Te regalaron un vale.", to: "vales" },

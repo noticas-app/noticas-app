@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newSession, openClosedNote, resetData, signIn, tomorrowBogota, writeNote } from "./helpers";
+import { newSession, noHorizontalOverflow, openClosedNote, resetData, signIn, tomorrowBogota, writeNote } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await resetData(page);
@@ -82,11 +82,56 @@ test("8. reacciones: quien recibe reacciona y quien escribió lo ve, sin contado
   const laura = await newSession(browser, "laura");
   await laura.page.goto(`/notica/${id}`);
   await openClosedNote(laura.page);
-  await laura.page.getByTestId("react-abrazo").click();
-  await expect(laura.page.getByTestId("react-abrazo")).toHaveAttribute("aria-pressed", "true");
+  await expect(laura.page.getByRole("group", { name: "Reacciones" }).getByRole("button"))
+    .toHaveText([/Me encanta$/, /Me gusta$/, /Me divierte$/, /Me entristece$/, /Me enoja$/, /Me 😈$/]);
+  await laura.page.getByTestId("react-me_encanta").click();
+  await expect(laura.page.getByTestId("react-me_encanta")).toHaveAttribute("aria-pressed", "true");
   await ivan.page.goto(`/notica/${id}`);
-  await expect(ivan.page.getByTestId("received-reaction")).toContainText("Laura te mandó un abrazo");
+  await expect(ivan.page.getByTestId("received-reaction")).toContainText("Laura amó tu notica.");
   await expect(ivan.page.getByText(/\d+ reacci/)).toHaveCount(0);
+  await ivan.ctx.close();
+  await laura.ctx.close();
+});
+
+test("8b. una reacción de las anteriores se sigue viendo y una nueva la reemplaza", async ({ browser }) => {
+  // La demo trae una notica de Iván que Laura reaccionó con «sonrisa».
+  const laura = await newSession(browser, "laura");
+  await laura.page.goto("/noticas?ver=recibidas");
+  await laura.page.getByTestId("note-card").filter({ hasText: "Vi este café" }).click();
+  await laura.page.waitForURL(/\/notica\//);
+  const id = laura.page.url().split("/notica/")[1];
+  const previous = laura.page.getByTestId("previous-reaction");
+  await expect(previous).toContainText("Tu reacción: 😊 Sonrisa");
+  const buttons = laura.page.getByRole("group", { name: "Reacciones" }).getByRole("button");
+  await expect(buttons).toHaveCount(6);
+  await expect(buttons.and(laura.page.locator("[aria-pressed=true]"))).toHaveCount(0);
+
+  const ivan = await newSession(browser, "ivan");
+  await ivan.page.goto(`/notica/${id}`);
+  await expect(ivan.page.getByTestId("received-reaction")).toContainText("Laura sonrió con tu notica.");
+
+  // Antes de hidratar el toque se pierde: se insiste hasta que responda.
+  const devil = laura.page.getByTestId("react-me_diablito");
+  await expect(async () => {
+    if ((await devil.getAttribute("aria-pressed")) !== "true") await devil.click({ timeout: 1000 });
+    await expect(devil).toHaveAttribute("aria-pressed", "true", { timeout: 3000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(previous).toHaveCount(0);
+  await laura.page.reload();
+  await expect(devil).toHaveAttribute("aria-pressed", "true");
+  await expect(previous).toHaveCount(0);
+  await ivan.page.reload();
+  await expect(ivan.page.getByTestId("received-reaction")).toContainText("Laura reaccionó con «Me 😈».");
+
+  // Tres columnas; con la letra al doble, dos, y las seis caben a 390 px sin cortarse.
+  const columns = async () => new Set(await Promise.all((await buttons.all()).map(async (b) => Math.round((await b.boundingBox())!.x)))).size;
+  expect(await columns()).toBe(3);
+  await laura.page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  await noHorizontalOverflow(laura.page);
+  await expect.poll(columns).toBe(2);
+  for (const button of await buttons.all()) {
+    expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth), "botón recortado").toBeLessThanOrEqual(0);
+  }
   await ivan.ctx.close();
   await laura.ctx.close();
 });

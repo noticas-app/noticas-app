@@ -18,7 +18,7 @@ import { feel } from "@/lib/feel";
 import type { Song, SongMeta } from "@/lib/song";
 import { editedLabel, type Receipt } from "@/lib/receipts";
 import { NoteInlineEditor } from "./NoteInlineEditor";
-import { REACTION_EMOJI, REACTION_LABEL, REACTIONS, type NoteDetail, type PaperStyle, type ReactionKind } from "@/lib/types";
+import { NOTE_REACTIONS, REACTION_EMOJI, REACTION_LABEL, type NoteDetail, type NoteReactionKind, type PaperStyle, type ReactionKind } from "@/lib/types";
 
 /*
  * Cómo se abre cada papel la primera vez (Emil: una sola animación
@@ -44,6 +44,12 @@ const REACTION_PHRASE: Record<ReactionKind, string> = {
   sonrisa: "sonrió con tu notica",
   beso: "te mandó un beso",
   ternura: "sintió ternura",
+  me_encanta: "amó tu notica",
+  me_gusta: "le dio me gusta a tu notica",
+  me_divierte: "se divirtió con tu notica",
+  me_entristece: "se entristeció con tu notica",
+  me_enoja: "se enojó con tu notica",
+  me_diablito: "reaccionó con «Me 😈»",
 };
 
 export function NoteReader({
@@ -72,8 +78,10 @@ export function NoteReader({
   const firstOpen = opening;
   const [effectDone, setEffectDone] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
-  const [justReacted, setJustReacted] = useState<ReactionKind | null>(null);
+  const [justReacted, setJustReacted] = useState<NoteReactionKind | null>(null);
   const [reaction, setReaction] = useOptimistic(note.reaction);
+  // A reaction stored before the current six has no button: it is only shown.
+  const previousReaction = reaction && !(NOTE_REACTIONS as readonly ReactionKind[]).includes(reaction) ? reaction : null;
   const [favorite, setFavorite] = useOptimistic(note.isFavorite);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -140,7 +148,7 @@ export function NoteReader({
   }, [opening, closed, note.id, router, toast]);
   const how = OPEN[note.paperStyle];
 
-  const react = (k: ReactionKind) =>
+  const react = (k: NoteReactionKind) =>
     start(async () => {
       const next = reaction === k ? null : k;
       if (next) { feel("sello"); setJustReacted(next); }
@@ -233,9 +241,15 @@ export function NoteReader({
       )}
 
       {!closed && !mine && !paused && note.status === "sent" && (
-        <section aria-label="Responder con un gesto" className="flex flex-col gap-3">
-          <div className="grid max-w-md grid-cols-5 gap-2" role="group" aria-label="Reacciones">
-            {REACTIONS.map((k) => {
+        <section aria-label="Responder con un gesto" className="@container flex flex-col gap-3">
+          {previousReaction && (
+            <p className="text-[0.92rem] text-ink-soft" data-testid="previous-reaction">
+              Tu reacción: <span aria-hidden="true">{REACTION_EMOJI[previousReaction]} </span>{REACTION_LABEL[previousReaction]}
+            </p>
+          )}
+          {/* 3x2; con la letra grande pasa a dos columnas para no partir las palabras (rem sigue al tamaño de letra). */}
+          <div className="grid max-w-md grid-cols-2 gap-2 @min-[19rem]:grid-cols-3" role="group" aria-label="Reacciones">
+            {NOTE_REACTIONS.map((k) => {
               const active = reaction === k;
               return (
                 <button
@@ -256,7 +270,7 @@ export function NoteReader({
                   >
                     <span aria-hidden="true" className="text-[1.6rem] leading-none">{REACTION_EMOJI[k]}</span>
                   </motion.span>
-                  <span className="text-[0.72rem] leading-tight">{REACTION_LABEL[k]}</span>
+                  <span className="max-w-full px-1 text-center text-[0.72rem] leading-tight [overflow-wrap:anywhere]">{REACTION_LABEL[k]}</span>
                 </button>
               );
             })}

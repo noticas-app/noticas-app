@@ -119,7 +119,7 @@ test("sin abrir, ninguna pantalla entrega el texto ni el enlace; el visto llega 
   await page.goto(letter);
   await expect(page.getByTestId("closed-note")).toHaveAttribute("data-ritual", "seal");
   await expect(page.getByTestId("note-sheet")).toHaveCount(0);
-  await expect(page.getByTestId("react-corazon")).toHaveCount(0);
+  await expect(page.getByTestId("react-me_encanta")).toHaveCount(0);
   await expect(page.getByTestId("favorite")).toHaveCount(0);
   await expect(page.getByTestId("opening-effect")).toHaveCount(0);
   await noHorizontalOverflow(page);
@@ -144,7 +144,7 @@ test("sin abrir, ninguna pantalla entrega el texto ni el enlace; el visto llega 
   // La cartica de ejemplo lleva pétalos: suenan una vez y se retiran solos.
   await expect(page.getByTestId("opening-effect")).toHaveAttribute("data-effect", "petalos");
   await expect(page.getByTestId("opening-effect")).toHaveCount(0, { timeout: 6000 });
-  await expect(page.getByTestId("react-corazon")).toBeVisible();
+  await expect(page.getByTestId("react-me_encanta")).toBeVisible();
   await expectNoSeriousViolations(page);
 
   await expect(async () => {
@@ -175,8 +175,8 @@ test("la doblada y el sobre se abren con un solo toque, y abrir no interrumpe ot
   await expect(page.getByTestId("note-sheet")).toContainText("Que te vaya muy bien");
   await expect(page.getByTestId("opening-effect")).toHaveAttribute("data-effect", "confeti");
   // El efecto no atrapa los toques: la reacción responde mientras cae.
-  await page.getByTestId("react-corazon").click({ timeout: 1500 });
-  await expect(page.getByTestId("react-corazon")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("react-me_encanta").click({ timeout: 1500 });
+  await expect(page.getByTestId("react-me_encanta")).toHaveAttribute("aria-pressed", "true");
 
   await page.goto("/noticas?ver=recibidas");
   const card = page.getByTestId("note-card").filter({ hasText: "Cuando tengas un día difícil" });
@@ -297,10 +297,10 @@ test("si abrir se cuelga, vence el plazo, se reintenta y la respuesta tardía no
   await expect(page.getByTestId("note-sheet")).toContainText("Hoy estuve pensando");
   await expect(page.getByTestId("closed-note")).toHaveCount(0);
   // La pantalla sigue respondiendo: nada quedó en cola detrás de la petición vieja.
-  await page.getByTestId("react-corazon").click();
-  await expect(page.getByTestId("react-corazon")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("react-me_encanta").click();
+  await expect(page.getByTestId("react-me_encanta")).toHaveAttribute("aria-pressed", "true");
   await page.reload();
-  await expect(page.getByTestId("react-corazon")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("react-me_encanta")).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
 });
 

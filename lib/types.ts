@@ -3,14 +3,20 @@ export const PAPER_STYLES = ["postit", "carta", "tarjeta", "cuaderno"] as const;
 export const INKS = ["grafito", "azul", "sepia", "bosque"] as const;
 export const STAMPS = ["ninguna", "cafe", "hoja", "luna", "sol", "pajaro", "montana"] as const;
 export const NOTE_KINDS = ["notica", "del_dia", "abre_cuando"] as const;
-export const REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
+/** What a playlist song can get. */
+export const SONG_REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
+/** What a note can get today, in the order of the buttons. Notes reacted to before keep a song key. */
+export const NOTE_REACTIONS = ["me_encanta", "me_gusta", "me_divierte", "me_entristece", "me_enoja", "me_diablito"] as const;
 /** Lo que pasa la primera vez que la otra persona abre la notica (lo elige quien escribe). */
 export const OPENING_EFFECTS = ["ninguno", "confeti", "escarcha", "petalos"] as const;
 
 export type PaperColor = (typeof PAPER_COLORS)[number];
 export type PaperStyle = (typeof PAPER_STYLES)[number];
 export type NoteKind = (typeof NOTE_KINDS)[number];
-export type ReactionKind = (typeof REACTIONS)[number];
+export type SongReactionKind = (typeof SONG_REACTIONS)[number];
+export type NoteReactionKind = (typeof NOTE_REACTIONS)[number];
+/** Any stored reaction: the database enum holds both sets. */
+export type ReactionKind = SongReactionKind | NoteReactionKind;
 export type Ink = (typeof INKS)[number];
 export type Stamp = (typeof STAMPS)[number];
 export type OpeningEffectKind = (typeof OPENING_EFFECTS)[number];
@@ -62,6 +68,12 @@ export const REACTION_EMOJI: Record<ReactionKind, string> = {
   sonrisa: "😊",
   beso: "😘",
   ternura: "🥰",
+  me_encanta: "❤️",
+  me_gusta: "👍",
+  me_divierte: "😂",
+  me_entristece: "😢",
+  me_enoja: "😡",
+  me_diablito: "😈",
 };
 
 export const REACTION_LABEL: Record<ReactionKind, string> = {
@@ -70,6 +82,12 @@ export const REACTION_LABEL: Record<ReactionKind, string> = {
   sonrisa: "Sonrisa",
   beso: "Beso",
   ternura: "Ternura",
+  me_encanta: "Me encanta",
+  me_gusta: "Me gusta",
+  me_divierte: "Me divierte",
+  me_entristece: "Me entristece",
+  me_enoja: "Me enoja",
+  me_diablito: "Me 😈",
 };
 
 export type Person = { id: string; displayName: string };
@@ -304,7 +322,7 @@ export type DedicationInput = { spaceId: string; musicUrl: string; message: stri
 /** A song of the playlist of the space that was on screen. */
 export type SongTarget = { spaceId: string; source: PlaylistSource; id: string };
 /** What a person left on a song: a reaction, a short comment or both. */
-export type SongFeedback = { source: PlaylistSource; songId: string; userId: string; reaction: ReactionKind | null; comment: string | null };
+export type SongFeedback = { source: PlaylistSource; songId: string; userId: string; reaction: SongReactionKind | null; comment: string | null };
 /** `heard` lists the viewer's songs that the partner has already played. */
 export type SongResponses = { feedback: SongFeedback[]; heard: string[] };
 /**

@@ -336,8 +336,8 @@ test("guardar o reaccionar con el reproductor abierto no lo recarga", async ({ p
 
   await page.getByTestId("favorite").click();
   await expect(page.getByText("Guardada.")).toBeVisible();
-  await page.getByTestId("react-corazon").click();
-  await expect(page.getByTestId("react-corazon")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("react-me_encanta").click();
+  await expect(page.getByTestId("react-me_encanta")).toHaveAttribute("aria-pressed", "true");
   // Deja pasar el refresco del servidor que sigue a cada acción.
   await page.waitForTimeout(1500);
 

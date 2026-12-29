@@ -5,9 +5,9 @@ import { setSongCommentAction, setSongReactionAction } from "@/app/actions";
 import { useToast } from "@/components/Toast";
 import { feel } from "@/lib/feel";
 import { clipCodePoints, SONG_COMMENT_MAX } from "@/lib/playlist";
-import { REACTION_EMOJI, REACTION_LABEL, REACTIONS, type ReactionKind, type SongTarget } from "@/lib/types";
+import { REACTION_EMOJI, REACTION_LABEL, SONG_REACTIONS, type SongReactionKind, type SongTarget } from "@/lib/types";
 
-type Response = { reaction: ReactionKind | null; comment: string | null };
+type Response = { reaction: SongReactionKind | null; comment: string | null };
 
 const quiet = "press inline-flex min-h-11 items-center rounded-full px-2.5 text-[0.85rem] text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink disabled:opacity-60";
 
@@ -64,7 +64,7 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
 
   const close = () => { setDraft(null); setError(null); };
 
-  const react = (kind: ReactionKind) =>
+  const react = (kind: SongReactionKind) =>
     start(async () => {
       const next = reaction === kind ? null : kind;
       if (next) feel("sello");
@@ -105,7 +105,7 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
       {canRespond && !open && (
         <div className="flex flex-col gap-1">
           <div className="grid grid-cols-5 gap-1" role="group" aria-label="Reaccionar a la canción">
-            {REACTIONS.map((kind) => {
+            {SONG_REACTIONS.map((kind) => {
               const active = reaction === kind;
               return (
                 <button
