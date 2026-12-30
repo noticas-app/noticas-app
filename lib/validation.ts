@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, NOTE_REACTIONS, SONG_REACTIONS } from "./types";
+import { INKS, STAMPS, NOTE_KINDS, OPENING_EFFECTS, PAPER_COLORS, PAPER_STYLES, REACTIONS } from "./types";
 import { extractLink, isMusicUrl, linkProblem } from "./link";
 import { DEDICATION_MESSAGE_MAX, playlistSong, SONG_COMMENT_MAX } from "./playlist";
 import { CARD_BIRTHDAY_MIN, CARD_EXTRAS_MAX, CARD_EXTRA_LABEL_MAX, CARD_EXTRA_VALUE_MAX, CARD_FIELDS, cardFieldMax } from "./card";
@@ -100,8 +100,8 @@ export const noteEditSchema = z
   })
   .transform(({ keepLink, ...rest }) => (keepLink ? { ...rest, musicUrl: undefined as string | null | undefined } : rest));
 
-export const noteReactionSchema = z.enum(NOTE_REACTIONS).nullable();
-export const songReactionSchema = z.enum(SONG_REACTIONS).nullable();
+/** A reaction to a note or a song; null removes it. */
+export const reactionSchema = z.enum(REACTIONS).nullable();
 
 /** The playlist song being acted on. */
 export const songTargetSchema = z.object({ spaceId: z.uuid(), source: z.enum(["dedication", "note"]), id: z.uuid() });

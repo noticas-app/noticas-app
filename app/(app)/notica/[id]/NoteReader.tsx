@@ -2,6 +2,7 @@
 
 import { motion } from "motion/react";
 import { useCalm } from "@/components/Sensory";
+import { ReactionPicker } from "@/components/ReactionPicker";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useRef, useState, useTransition, ViewTransition } from "react";
@@ -18,7 +19,7 @@ import { feel } from "@/lib/feel";
 import type { Song, SongMeta } from "@/lib/song";
 import { editedLabel, type Receipt } from "@/lib/receipts";
 import { NoteInlineEditor } from "./NoteInlineEditor";
-import { NOTE_REACTIONS, REACTION_EMOJI, REACTION_LABEL, type NoteDetail, type NoteReactionKind, type PaperStyle, type ReactionKind } from "@/lib/types";
+import { REACTION_EMOJI, type NoteDetail, type PaperStyle, type ReactionKind, type StoredReaction } from "@/lib/types";
 
 /*
  * Cómo se abre cada papel la primera vez (Emil: una sola animación
@@ -38,7 +39,7 @@ const BREAK_MS = 380;
 /** Pasado esto sin contenido, se vuelve a cerrar para poder intentarlo otra vez. */
 const OPEN_DEADLINE_MS = 12_000;
 
-const REACTION_PHRASE: Record<ReactionKind, string> = {
+const REACTION_PHRASE: Record<StoredReaction, string> = {
   corazon: "le dejó un corazón",
   abrazo: "te mandó un abrazo",
   sonrisa: "sonrió con tu notica",
@@ -78,10 +79,7 @@ export function NoteReader({
   const firstOpen = opening;
   const [effectDone, setEffectDone] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
-  const [justReacted, setJustReacted] = useState<NoteReactionKind | null>(null);
   const [reaction, setReaction] = useOptimistic(note.reaction);
-  // A reaction stored before the current six has no button: it is only shown.
-  const previousReaction = reaction && !(NOTE_REACTIONS as readonly ReactionKind[]).includes(reaction) ? reaction : null;
   const [favorite, setFavorite] = useOptimistic(note.isFavorite);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -148,10 +146,8 @@ export function NoteReader({
   }, [opening, closed, note.id, router, toast]);
   const how = OPEN[note.paperStyle];
 
-  const react = (k: NoteReactionKind) =>
+  const react = (next: ReactionKind | null) =>
     start(async () => {
-      const next = reaction === k ? null : k;
-      if (next) { feel("sello"); setJustReacted(next); }
       setReaction(next);
       const r = await reactAction(note.id, next);
       if (!r.ok) toast(r.error, "error");
@@ -241,40 +237,8 @@ export function NoteReader({
       )}
 
       {!closed && !mine && !paused && note.status === "sent" && (
-        <section aria-label="Responder con un gesto" className="@container flex flex-col gap-3">
-          {previousReaction && (
-            <p className="text-[0.92rem] text-ink-soft" data-testid="previous-reaction">
-              Tu reacción: <span aria-hidden="true">{REACTION_EMOJI[previousReaction]} </span>{REACTION_LABEL[previousReaction]}
-            </p>
-          )}
-          {/* 3x2; con la letra grande pasa a dos columnas para no partir las palabras (rem sigue al tamaño de letra). */}
-          <div className="grid max-w-md grid-cols-2 gap-2 @min-[19rem]:grid-cols-3" role="group" aria-label="Reacciones">
-            {NOTE_REACTIONS.map((k) => {
-              const active = reaction === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => react(k)}
-                  aria-pressed={active}
-                  className={`press flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] border py-1.5 shadow-[0_1px_0_rgb(84_62_40/.08)] ${active ? "border-terracota-ink bg-mantequilla/70 text-ink" : "border-ink/12 bg-paper/80 text-ink-soft hover:text-ink"}`}
-                  data-testid={`react-${k}`}
-                >
-                  {/* Como un sello de tinta: cae un poquito girado y se asienta. */}
-                  <motion.span
-                    key={active ? "on" : "off"}
-                    initial={active && justReacted === k && !reduce ? { scale: 1.35, rotate: -14, opacity: 0.4 } : false}
-                    animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                    transition={{ type: "spring", duration: 0.32, bounce: 0.25 }}
-                    className="grid place-items-center"
-                  >
-                    <span aria-hidden="true" className="text-[1.6rem] leading-none">{REACTION_EMOJI[k]}</span>
-                  </motion.span>
-                  <span className="max-w-full px-1 text-center text-[0.72rem] leading-tight [overflow-wrap:anywhere]">{REACTION_LABEL[k]}</span>
-                </button>
-              );
-            })}
-          </div>
+        <section aria-label="Responder con un gesto">
+          <ReactionPicker value={reaction} onPick={react} label="Reacciones" />
         </section>
       )}
 

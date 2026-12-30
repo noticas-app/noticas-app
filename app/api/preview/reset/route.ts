@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   resetPreview(seed, {
     nudges: today === null && before === null ? undefined : { today: Number(today) || 0, before: Number(before) || 0 },
     legacyLink: params.get("legacyLink") === "1",
+    retiredSongReaction: params.get("retiredSongReaction") === "1",
     playlist: Number(params.get("playlist")) || 0,
     announcement: notice === "laura" || notice === "ivan" ? notice : undefined,
     confirm: params.get("confirm") === "1",

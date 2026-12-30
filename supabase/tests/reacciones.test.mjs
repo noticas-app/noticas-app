@@ -133,7 +133,7 @@ test('una reacción y un comentario por persona y canción; cada cosa se quita s
   assert.equal(await rows('song_feedback', space), 0, 'quitar lo que no hay no crea filas');
 });
 
-test('el comentario llega a 140 puntos de código y la reacción es una de las cinco', async () => {
+test('el comentario llega a 140 puntos de código y la reacción es un valor del tipo', async () => {
   const { a, space } = await t.pair();
   const d = await dedicate(a, space);
   await comment(a, space, 'dedication', d.id, '😀'.repeat(140));

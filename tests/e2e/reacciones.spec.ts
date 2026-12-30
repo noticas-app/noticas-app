@@ -91,7 +91,7 @@ test("escuchar, reaccionar y comentar le llega a quien dedicó, y se puede cambi
 
   await play(theirs);
   // The player stays open while reacting and commenting.
-  await tap(theirs.getByTestId("song-react-corazon"), () => expect(theirs.getByTestId("song-react-corazon")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await tap(theirs.getByTestId("song-react-me_encanta"), () => expect(theirs.getByTestId("song-react-me_encanta")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
   await theirs.getByTestId("song-comment-open").click();
   await expect(theirs.getByTestId("song-comment-input")).toBeFocused();
   await theirs.getByTestId("song-comment-input").fill("Me la sé de memoria");
@@ -109,17 +109,17 @@ test("escuchar, reaccionar y comentar le llega a quien dedicó, y se puede cambi
   const mine = entry(laura.page, "youtube");
   await expect(mine.getByTestId("song-heard")).toHaveText("Iván ya la escuchó");
   await expect(mine.getByTestId("song-partner-response")).toContainText("Iván:");
-  await expect(mine.getByTestId("song-partner-response")).toContainText("Corazón");
+  await expect(mine.getByTestId("song-partner-response")).toContainText("Me encanta");
   await expect(mine.getByTestId("song-partner-response")).toContainText("Me la sé de memoria");
   await expect(entry(laura.page, "spotify").getByTestId("song-heard")).toHaveCount(0);
   await expect(badge(laura.page)).toHaveCount(0);
 
   // The person who dedicated it can respond too.
-  await tap(mine.getByTestId("song-react-beso"), () => expect(mine.getByTestId("song-react-beso")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await tap(mine.getByTestId("song-react-me_diablito"), () => expect(mine.getByTestId("song-react-me_diablito")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
 
   // Change and remove.
-  await theirs.getByTestId("song-react-corazon").click();
-  await expect(theirs.getByTestId("song-react-corazon")).toHaveAttribute("aria-pressed", "false");
+  await theirs.getByTestId("song-react-me_encanta").click();
+  await expect(theirs.getByTestId("song-react-me_encanta")).toHaveAttribute("aria-pressed", "false");
   await theirs.getByTestId("song-comment-open").click();
   await expect(theirs.getByTestId("song-comment-input")).toHaveValue("Me la sé de memoria");
   await theirs.getByTestId("song-comment-input").fill("😀".repeat(150));
@@ -131,7 +131,7 @@ test("escuchar, reaccionar y comentar le llega a quien dedicó, y se puede cambi
   await theirs.getByTestId("song-comment-remove").click();
   await expect(theirs.getByTestId("song-my-response")).toHaveCount(0);
   await ivan.page.reload();
-  await expect(theirs.getByTestId("song-react-corazon")).toHaveAttribute("aria-pressed", "false");
+  await expect(theirs.getByTestId("song-react-me_encanta")).toHaveAttribute("aria-pressed", "false");
   await expect(theirs.getByTestId("song-my-response")).toHaveCount(0);
 
   await laura.page.reload();
@@ -139,6 +139,84 @@ test("escuchar, reaccionar y comentar le llega a quien dedicó, y se puede cambi
   await expect(mine.getByTestId("song-heard")).toBeVisible();
   await laura.ctx.close();
   await ivan.ctx.close();
+});
+
+test("una reacción anterior se sigue viendo, el comentario no la toca y una nueva la reemplaza", async ({ browser, page: reset }) => {
+  await resetData(reset, "demo", { retiredSongReaction: true });
+  const ivan = await session(browser, "ivan");
+  const laura = await session(browser, "laura");
+  await ivan.page.goto("/playlist");
+  const theirs = entry(ivan.page, "youtube");
+  const previous = theirs.getByTestId("song-previous-reaction");
+  const buttons = theirs.getByRole("group", { name: "Reaccionar a la canción" }).getByRole("button");
+  await expect(previous).toHaveText("Tu reacción: 😘 Beso");
+  await expect(buttons).toHaveText([/Me encanta$/, /Me gusta$/, /Me divierte$/, /Me entristece$/, /Me enoja$/, /Me 😈$/]);
+  await expect(buttons.and(ivan.page.locator("[aria-pressed=true]"))).toHaveCount(0);
+
+  // Saving only the comment leaves the stored reaction as it was.
+  await tap(theirs.getByTestId("song-comment-open"), () => expect(theirs.getByTestId("song-comment-form")).toBeVisible({ timeout: 3000 }));
+  await theirs.getByTestId("song-comment-input").fill("La sigo repitiendo");
+  await theirs.getByTestId("song-comment-save").click();
+  await expect(theirs.getByTestId("song-comment-form")).toHaveCount(0);
+  await ivan.page.reload();
+  await expect(previous).toHaveText("Tu reacción: 😘 Beso");
+  await expect(theirs.getByTestId("song-my-response")).toHaveText("Tú: La sigo repitiendo");
+
+  await laura.page.goto("/inicio");
+  await laura.page.getByTestId("pending-replies").click();
+  await laura.page.waitForURL("**/playlist");
+  const mine = entry(laura.page, "youtube");
+  await expect(mine.getByTestId("song-partner-response")).toContainText("Beso");
+  await expect(mine.getByTestId("song-partner-response")).toContainText("La sigo repitiendo");
+  await expect(badge(laura.page)).toHaveCount(0);
+
+  const devil = theirs.getByTestId("song-react-me_diablito");
+  await tap(devil, () => expect(devil).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await expect(previous).toHaveCount(0);
+  await ivan.page.reload();
+  await expect(devil).toHaveAttribute("aria-pressed", "true");
+  await expect(previous).toHaveCount(0);
+  await expect(theirs.getByTestId("song-my-response")).toHaveText("Tú: La sigo repitiendo");
+
+  // The new reaction is pending for the partner, like an old one was.
+  await laura.page.goto("/inicio");
+  await expect(laura.page.getByTestId("pending-replies")).toHaveText("1 respuesta nueva a tus canciones");
+  await laura.page.goto("/playlist");
+  await expect(mine.getByTestId("song-partner-response")).toContainText("Me 😈");
+  await expect(mine.getByTestId("song-partner-response")).not.toContainText("Beso");
+
+  // Three columns; with double-size text, two, with no clipped button and no word split in two.
+  const columns = async () => new Set(await Promise.all((await buttons.all()).map(async (b) => Math.round((await b.boundingBox())!.x)))).size;
+  // Reload: the partner's visit can be refreshing this page right now.
+  await ivan.page.reload();
+  await expect(buttons).toHaveCount(6);
+  expect(await columns()).toBe(3);
+  await ivan.page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  await noHorizontalOverflow(ivan.page);
+  await expect.poll(columns).toBe(2);
+  const fits = async () => {
+    await noHorizontalOverflow(ivan.page);
+    for (const button of await buttons.all()) {
+      expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth), "botón recortado").toBeLessThanOrEqual(0);
+      const split = await button.locator("span").last().evaluate((label) => {
+        const text = label.firstChild as Text;
+        return [...text.data.matchAll(/\S+/g)].filter((word) => {
+          const range = document.createRange();
+          range.setStart(text, word.index);
+          range.setEnd(text, word.index + word[0].length);
+          return range.getClientRects().length > 1;
+        }).map((word) => word[0]);
+      });
+      expect(split, "palabra partida").toEqual([]);
+    }
+  };
+  await fits();
+  // Narrower phone, same large text: one column rather than a split word.
+  await ivan.page.setViewportSize({ width: 360, height: 800 });
+  await expect.poll(columns).toBe(1);
+  await fits();
+  await ivan.ctx.close();
+  await laura.ctx.close();
 });
 
 test("tocar reproducir dentro de la notica cuenta como escuchada", async ({ browser }) => {
@@ -168,7 +246,7 @@ test("en pausa se lee lo que se dijo, sin botones para responder", async ({ brow
   const ivan = await session(browser, "ivan");
   await ivan.page.goto("/playlist");
   const theirs = entry(ivan.page, "youtube");
-  await tap(theirs.getByTestId("song-react-sonrisa"), () => expect(theirs.getByTestId("song-react-sonrisa")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await tap(theirs.getByTestId("song-react-me_divierte"), () => expect(theirs.getByTestId("song-react-me_divierte")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
 
   await laura.page.goto("/perfil");
   await laura.page.getByTestId("pause-space").click();
@@ -176,14 +254,14 @@ test("en pausa se lee lo que se dijo, sin botones para responder", async ({ brow
   await expect(laura.page.getByTestId("resume-space")).toBeVisible();
 
   await laura.page.goto("/playlist");
-  await expect(entry(laura.page, "youtube").getByTestId("song-partner-response")).toContainText("Sonrisa");
+  await expect(entry(laura.page, "youtube").getByTestId("song-partner-response")).toContainText("Me divierte");
   // My own reaction stays visible, read-only, without its button.
   await ivan.page.goto("/playlist");
-  await expect(theirs.getByTestId("song-my-response")).toContainText(/Tú: .*Sonrisa/);
+  await expect(theirs.getByTestId("song-my-response")).toContainText(/Tú: .*Me divierte/);
   for (const { page } of [laura, ivan]) {
     await page.goto("/playlist");
     await expect(page.getByTestId("playlist-paused")).toBeVisible();
-    await expect(page.getByTestId("song-react-sonrisa")).toHaveCount(0);
+    await expect(page.getByTestId("song-react-me_divierte")).toHaveCount(0);
     await expect(page.getByTestId("song-comment-open")).toHaveCount(0);
   }
   await laura.ctx.close();
@@ -195,7 +273,7 @@ test("si las respuestas no cargan, visitar la playlist no las da por vistas", as
   const ivan = await session(browser, "ivan");
   await ivan.page.goto("/playlist");
   const theirs = entry(ivan.page, "youtube");
-  await tap(theirs.getByTestId("song-react-beso"), () => expect(theirs.getByTestId("song-react-beso")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await tap(theirs.getByTestId("song-react-me_diablito"), () => expect(theirs.getByTestId("song-react-me_diablito")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
 
   const { ctx, page } = laura;
   await ctx.addCookies([{ name: "noticas_preview_responses_fail", value: "1", url: new URL(page.url()).origin }]);
@@ -211,7 +289,7 @@ test("si las respuestas no cargan, visitar la playlist no las da por vistas", as
   // Once they load, the same visit clears it.
   await ctx.clearCookies({ name: "noticas_preview_responses_fail" });
   await page.goto("/playlist");
-  await expect(entry(page, "youtube").getByTestId("song-partner-response")).toContainText("Beso");
+  await expect(entry(page, "youtube").getByTestId("song-partner-response")).toContainText("Me 😈");
   await expect(badge(page)).toHaveCount(0);
   await page.goto("/inicio");
   await expect(page.getByTestId("greeting")).toBeVisible();
@@ -226,7 +304,7 @@ test("en un iPhone no se desborda, es accesible y la barra de abajo no tapa nada
   await ivan.page.goto("/playlist");
   const theirs = entry(ivan.page, "youtube");
   await play(theirs);
-  await tap(theirs.getByTestId("song-react-abrazo"), () => expect(theirs.getByTestId("song-react-abrazo")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
+  await tap(theirs.getByTestId("song-react-me_gusta"), () => expect(theirs.getByTestId("song-react-me_gusta")).toHaveAttribute("aria-pressed", "true", { timeout: 3000 }));
 
   const { page } = laura;
   await page.goto("/playlist");
@@ -237,7 +315,7 @@ test("en un iPhone no se desborda, es accesible y la barra de abajo no tapa nada
   await expectNoSeriousViolations(page);
 
   // Touch targets are at least 44 px.
-  for (const id of ["song-react-corazon", "song-comment-open"]) {
+  for (const id of ["song-react-me_encanta", "song-comment-open"]) {
     const box = await mine.getByTestId(id).boundingBox();
     expect(box!.height, id).toBeGreaterThanOrEqual(44);
   }

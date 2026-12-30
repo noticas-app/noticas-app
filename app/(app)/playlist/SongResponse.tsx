@@ -2,12 +2,12 @@
 
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { setSongCommentAction, setSongReactionAction } from "@/app/actions";
+import { ReactionPicker } from "@/components/ReactionPicker";
 import { useToast } from "@/components/Toast";
-import { feel } from "@/lib/feel";
 import { clipCodePoints, SONG_COMMENT_MAX } from "@/lib/playlist";
-import { REACTION_EMOJI, REACTION_LABEL, SONG_REACTIONS, type SongReactionKind, type SongTarget } from "@/lib/types";
+import { REACTION_EMOJI, REACTION_LABEL, type ReactionKind, type SongTarget, type StoredReaction } from "@/lib/types";
 
-type Response = { reaction: SongReactionKind | null; comment: string | null };
+type Response = { reaction: StoredReaction | null; comment: string | null };
 
 const quiet = "press inline-flex min-h-11 items-center rounded-full px-2.5 text-[0.85rem] text-ink-soft underline decoration-ink/25 underline-offset-4 hover:text-ink disabled:opacity-60";
 
@@ -30,7 +30,7 @@ function Said({ who, reaction, comment, testId }: Response & { who: string; test
 
 /**
  * Under each song: the heard signal, what the partner left and, for the viewer,
- * the five reactions and a short comment (just one, this is not a chat). While
+ * the reactions and a short comment (just one, this is not a chat). While
  * paused (`canRespond` false) it is read-only.
  */
 export function SongResponse({ song, partnerName, heard, mine, theirs, canRespond }: {
@@ -64,10 +64,8 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
 
   const close = () => { setDraft(null); setError(null); };
 
-  const react = (kind: SongReactionKind) =>
+  const react = (next: ReactionKind | null) =>
     start(async () => {
-      const next = reaction === kind ? null : kind;
-      if (next) feel("sello");
       setReaction(next);
       try {
         const r = await setSongReactionAction(song, next);
@@ -104,24 +102,7 @@ export function SongResponse({ song, partnerName, heard, mine, theirs, canRespon
 
       {canRespond && !open && (
         <div className="flex flex-col gap-1">
-          <div className="grid grid-cols-5 gap-1" role="group" aria-label="Reaccionar a la canción">
-            {SONG_REACTIONS.map((kind) => {
-              const active = reaction === kind;
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => react(kind)}
-                  aria-pressed={active}
-                  className={`press flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] border py-1 ${active ? "border-terracota-ink bg-mantequilla/70 text-ink" : "border-ink/12 text-ink-soft hover:text-ink"}`}
-                  data-testid={`song-react-${kind}`}
-                >
-                  <span aria-hidden="true" className="text-[1.5rem] leading-none">{REACTION_EMOJI[kind]}</span>
-                  <span className="text-[0.7rem] leading-tight">{REACTION_LABEL[kind]}</span>
-                </button>
-              );
-            })}
-          </div>
+          <ReactionPicker value={reaction} onPick={react} label="Reaccionar a la canción" testIdPrefix="song-" />
           <button ref={trigger} type="button" onClick={() => setDraft(comment ?? "")} className={`${quiet} -ml-2 self-start`} data-testid="song-comment-open">
             {comment ? "Editar comentario" : "Comentar…"}
           </button>

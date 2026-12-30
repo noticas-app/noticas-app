@@ -1,5 +1,5 @@
 import { parseSong, type Song } from "./song";
-import { SONG_REACTIONS, type PlaylistEntry, type PlaylistNews, type PlaylistPage, type SongFeedback, type SongReactionKind, type SongResponses } from "./types";
+import { STORED_REACTIONS, type PlaylistEntry, type PlaylistNews, type PlaylistPage, type SongFeedback, type SongResponses, type StoredReaction } from "./types";
 
 /**
  * «Nuestra playlist»: las reglas de qué canciones salen y cómo se juntan. Es la
@@ -184,7 +184,7 @@ export function songResponsesFromJson(data: unknown): SongResponses | null {
   for (const item of body.feedback) {
     const f = record(item);
     if (!f || (f.source !== "dedication" && f.source !== "note") || typeof f.song_id !== "string" || typeof f.user_id !== "string") continue;
-    const reaction = SONG_REACTIONS.includes(f.reaction as SongReactionKind) ? (f.reaction as SongReactionKind) : null;
+    const reaction = STORED_REACTIONS.includes(f.reaction as StoredReaction) ? (f.reaction as StoredReaction) : null;
     const comment = typeof f.comment === "string" && f.comment ? clipCodePoints(f.comment, SONG_COMMENT_MAX) : null;
     if (reaction || comment) feedback.push({ source: f.source, songId: f.song_id, userId: f.user_id, reaction, comment });
   }

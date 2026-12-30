@@ -12,7 +12,7 @@ import { isPushEndpoint } from "@/lib/push-endpoint";
 import { afterSignInPath, clearActiveSpace, forgetInvite, readPendingInvite, rememberInvite, setActiveSpace, spaceDestination } from "@/lib/space-cookies";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { cleanSignaturePath, commitmentChangeSchema, commitmentEditSchema, commitmentSchema, commitmentSignSchema, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, noteReactionSchema, planSchema, profileCardSchema, sniffImage, songCommentSchema, songReactionSchema, songTargetSchema, voucherSchema } from "@/lib/validation";
+import { cleanSignaturePath, commitmentChangeSchema, commitmentEditSchema, commitmentSchema, commitmentSignSchema, dedicationSchema, displayNameSchema, MAX_IMAGE_BYTES, memorySchema, noteEditSchema, noteInputSchema, planSchema, profileCardSchema, reactionSchema, sniffImage, songCommentSchema, songTargetSchema, voucherSchema } from "@/lib/validation";
 import { parseSensory, SENSORY_COOKIE } from "@/lib/sensory";
 import type { Invitation, UploadFile } from "@/lib/types";
 
@@ -106,7 +106,7 @@ export async function openNoteAction(id: string) {
 }
 
 export async function reactAction(id: string, reaction: string | null) {
-  return run(async () => { await (await getRepo()).setReaction(uuid.parse(id), noteReactionSchema.parse(reaction)); return {}; });
+  return run(async () => { await (await getRepo()).setReaction(uuid.parse(id), reactionSchema.parse(reaction)); return {}; });
 }
 
 export async function favoriteAction(id: string, favorite: boolean) {
@@ -177,7 +177,7 @@ async function limitSongResponses() {
 export async function setSongReactionAction(song: unknown, reaction: string | null) {
   return run(async () => {
     const target = songTargetSchema.parse(song);
-    const next = songReactionSchema.parse(reaction);
+    const next = reactionSchema.parse(reaction);
     await limitSongResponses();
     await (await getRepo()).setSongReaction(target, next);
     return {};

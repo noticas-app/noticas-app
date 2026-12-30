@@ -66,7 +66,31 @@ test('una reacción anterior se cambia por una nueva y la descarga la incluye', 
   await assert.rejects(react(a, other, 'me_gusta'), /row-level security/);
 });
 
-test('las canciones siguen funcionando con las cinco de siempre', async () => {
+test('en una canción, guardar solo el comentario no toca la reacción anterior', async () => {
+  const [before] = await feedback();
+  await t.call(b, `select public.set_song_comment($1,'dedication',$2,'La repetí')`, [space, song.id]);
+  const [after] = await feedback();
+  assert.deepEqual([after.reaction, after.reacted_at, after.comment], ['beso', before.reacted_at, 'La repetí']);
+  assert.deepEqual((await exported(b)).song_feedback.map((f) => f.reaction), ['beso']);
+});
+
+test('una canción admite las nuevas: reemplazan la anterior, se leen, se descargan y quedan pendientes', async () => {
+  const news = async () => (await t.call(a, `select public.playlist_news($1) as d`, [space]))[0].d;
+  const [before] = await feedback();
+  for (const kind of NEW) {
+    await t.call(a, `select public.mark_playlist_seen($1,$2)`, [space, (await news()).checked_at]);
+    assert.equal((await news()).new_replies, 0);
+    await songReaction(b, kind);
+    assert.equal((await news()).new_replies, 1, kind);
+  }
+  const [after] = await feedback();
+  assert.deepEqual([after.reaction, after.comment, after.commented_at], ['me_diablito', before.comment, before.commented_at]);
+  const [{ d }] = await t.call(a, `select public.song_responses($1,$2::uuid[]) as d`, [space, [song.id]]);
+  assert.deepEqual(d.feedback.map((f) => f.reaction), ['me_diablito']);
+  assert.deepEqual((await exported(b)).song_feedback.map((f) => f.reaction), ['me_diablito']);
+});
+
+test('la base sigue aceptando las anteriores en una canción', async () => {
   for (const kind of OLD) await songReaction(b, kind);
   assert.deepEqual((await feedback()).map((f) => f.reaction), ['ternura']);
 });

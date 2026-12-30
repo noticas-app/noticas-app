@@ -2452,7 +2452,7 @@ test('acción: las respuestas se validan antes de tocar el repositorio y escucha
   globalThis.fake = { repo: { setSongReaction: log('reaction'), setSongComment: log('comment'), markSongHeard: log('heard'), markPlaylistSeen: log('seen') }, revalidated: [] };
   const song = { spaceId: SPACE_ID, source: 'dedication', id: SONG_ID };
   assert.equal((await setSongReactionAction(song, 'otra')).ok, false);
-  assert.equal((await setSongReactionAction({ ...song, id: 'x' }, 'beso')).ok, false);
+  assert.equal((await setSongReactionAction({ ...song, id: 'x' }, 'me_gusta')).ok, false);
   assert.match((await setSongCommentAction(song, 'x'.repeat(141))).error, /140 caracteres/);
   assert.equal((await markPlaylistSeenAction(SPACE_ID, 'ayer')).ok, false);
   await markSongHeardAction({ spaceId: 'x' });
@@ -2467,7 +2467,7 @@ test('acción: las respuestas se validan antes de tocar el repositorio y escucha
   assert.equal(globalThis.fake.revalidated.length, 3);
 });
 
-test('acción: una notica solo acepta las seis reacciones nuevas y una canción solo las cinco de siempre', async () => {
+test('acción: una notica y una canción aceptan las mismas seis reacciones y ninguna de las anteriores', async () => {
   const calls = [];
   const log = (name) => async (...args) => { calls.push([name, ...args]); };
   globalThis.fake = { repo: { setReaction: log('note'), setSongReaction: log('song') }, revalidated: [] };
@@ -2475,19 +2475,52 @@ test('acción: una notica solo acepta las seis reacciones nuevas y una canción 
   const old = ['corazon', 'abrazo', 'sonrisa', 'beso', 'ternura'];
   const current = ['me_encanta', 'me_gusta', 'me_divierte', 'me_entristece', 'me_enoja', 'me_diablito'];
 
-  for (const bad of [...old, 'otra', '']) assert.equal((await reactAction(SONG_ID, bad)).ok, false, `notica: ${bad}`);
-  for (const bad of [...current, 'otra', '']) assert.equal((await setSongReactionAction(song, bad)).ok, false, `canción: ${bad}`);
+  for (const bad of [...old, 'otra', '']) {
+    assert.equal((await reactAction(SONG_ID, bad)).ok, false, `notica: ${bad}`);
+    assert.equal((await setSongReactionAction(song, bad)).ok, false, `canción: ${bad}`);
+  }
   assert.deepEqual(calls, []);
 
-  for (const kind of [...current, null]) assert.equal((await reactAction(SONG_ID, kind)).ok, true, `notica: ${kind}`);
-  for (const kind of [...old, null]) assert.equal((await setSongReactionAction(song, kind)).ok, true, `canción: ${kind}`);
-  assert.deepEqual(calls, [
-    ...[...current, null].map((kind) => ['note', SONG_ID, kind]),
-    ...[...old, null].map((kind) => ['song', song, kind]),
-  ]);
-  // Lo mismo al leer: una clave de notica en una canción se descarta.
-  const row = { source: 'note', song_id: 'n', user_id: 'u', reaction: 'me_encanta', comment: null };
-  assert.deepEqual(songResponsesFromJson({ feedback: [row], heard: [] }).feedback, []);
+  for (const kind of [...current, null]) {
+    assert.equal((await reactAction(SONG_ID, kind)).ok, true, `notica: ${kind}`);
+    assert.equal((await setSongReactionAction(song, kind)).ok, true, `canción: ${kind}`);
+  }
+  assert.deepEqual(calls, [...current, null].flatMap((kind) => [['note', SONG_ID, kind], ['song', song, kind]]));
+  // Reading keeps both the current keys and the earlier ones.
+  for (const reaction of [...old, ...current]) {
+    const row = { source: 'note', song_id: 'n', user_id: 'u', reaction, comment: null };
+    assert.equal(songResponsesFromJson({ feedback: [row], heard: [] }).feedback[0]?.reaction, reaction);
+  }
+});
+
+test('vista previa: un comentario no toca la reacción anterior de una canción y una nueva la reemplaza', async () => {
+  resetPreview('demo', { retiredSongReaction: true });
+  const laura = await previewAs('laura');
+  const spaceId = (await laura.getViewer()).spaceId;
+  const id = (await laura.listPlaylist()).entries.find((e) => e.source === 'dedication' && e.musicUrl.includes('youtube')).id;
+  const song = { spaceId, source: 'dedication', id };
+  const said = async (repo) => (await repo.songResponses([id])).feedback.map((f) => [f.reaction, f.comment]);
+  assert.deepEqual(await said(laura), [['beso', 'La repetí tres veces.']]);
+
+  const ivan = await previewAs('ivan');
+  await tick();
+  await ivan.setSongComment(song, 'La sigo repitiendo');
+  assert.deepEqual(await said(ivan), [['beso', 'La sigo repitiendo']]);
+  await ivan.setSongComment(song, null);
+  assert.deepEqual(await said(ivan), [['beso', null]]);
+  assert.deepEqual((await ivan.exportData()).song_feedback.map((f) => f.reaction), ['beso']);
+
+  await previewAs('laura');
+  await laura.markPlaylistSeen(spaceId, (await laura.playlistNews()).checkedAt);
+  assert.equal((await laura.playlistNews()).newReplies, 0);
+
+  await previewAs('ivan');
+  await tick();
+  await ivan.setSongReaction(song, 'me_diablito');
+  await previewAs('laura');
+  assert.deepEqual(await said(laura), [['me_diablito', null]]);
+  assert.equal((await laura.playlistNews()).newReplies, 1);
+  resetPreview('demo');
 });
 
 test('vista previa: una reacción guardada antes se sigue leyendo hasta que se cambia por una nueva', async () => {
@@ -2530,11 +2563,11 @@ test('vista previa: lo de antes no es pendiente; una canción y una respuesta nu
   assert.deepEqual((await laura.songResponses([id])).heard, [id]);
   await previewAs('ivan');
   assert.deepEqual((await ivan.songResponses([id])).heard, [], 'solo quien la puso ve que se escuchó');
-  await ivan.setSongReaction(song, 'beso');
+  await ivan.setSongReaction(song, 'me_gusta');
   await ivan.setSongComment(song, 'Linda');
   await previewAs('laura');
   assert.deepEqual(await seen(laura), [0, 1], 'una canción con respuestas cuenta una vez');
-  assert.deepEqual((await laura.songResponses([id])).feedback.map((f) => [f.reaction, f.comment]), [['beso', 'Linda']]);
+  assert.deepEqual((await laura.songResponses([id])).feedback.map((f) => [f.reaction, f.comment]), [['me_gusta', 'Linda']]);
   await previewAs('ivan');
   await ivan.setSongReaction(song, null);
   await ivan.setSongComment(song, null);
@@ -2551,7 +2584,7 @@ test('vista previa: de una notica sin abrir no se lee, escribe ni cuenta nada', 
   await ivan.setSongComment(song, 'Escúchala');
 
   const laura = await previewAs('laura');
-  await assert.rejects(laura.setSongReaction(song, 'beso'), said(/ya no está en la playlist/));
+  await assert.rejects(laura.setSongReaction(song, 'me_gusta'), said(/ya no está en la playlist/));
   await laura.markSongHeard(song);
   assert.deepEqual(await laura.songResponses([entry.id]), { feedback: [], heard: [] });
 

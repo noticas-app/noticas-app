@@ -1,6 +1,6 @@
 import type {
   Account, Announcement, DedicationInput, Invitation, InvitationPreview, Memory, MemoryInput, NoteDetail, NoteEditInput, NoteInput, NoteSummary, Nudge, Plan, Preferences,
-  NoteReactionKind, PlaylistNews, PlaylistPage, SealedNote, SongReactionKind, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
+  PlaylistNews, PlaylistPage, ReactionKind, SealedNote, SongResponses, SongTarget, UploadFile, Viewer, Voucher, VoucherInput,
   Commitment, CommitmentEdit, CommitmentInput, PendingCommitments, ProfileCard, ProfileCardPatch, UnreadNotes,
 } from "../types";
 
@@ -66,7 +66,7 @@ export interface Repo {
   deleteNote(id: string): Promise<void>;
   setArchived(id: string, archived: boolean): Promise<void>;
   markRead(id: string): Promise<void>;
-  setReaction(id: string, reaction: NoteReactionKind | null): Promise<void>;
+  setReaction(id: string, reaction: ReactionKind | null): Promise<void>;
   setFavorite(id: string, favorite: boolean): Promise<void>;
 
   latestNudge(): Promise<Nudge | null>;
@@ -122,7 +122,7 @@ export interface Repo {
    */
   songResponses(songIds: string[]): Promise<SongResponses | null>;
   /** The viewer's own reaction to a visible song; null removes it. */
-  setSongReaction(song: SongTarget, reaction: SongReactionKind | null): Promise<void>;
+  setSongReaction(song: SongTarget, reaction: ReactionKind | null): Promise<void>;
   /** The viewer's own comment (already validated, up to 140); null removes it. */
   setSongComment(song: SongTarget, comment: string | null): Promise<void>;
   /** The viewer tapped play. Only counts if the song is the partner's; never throws. */

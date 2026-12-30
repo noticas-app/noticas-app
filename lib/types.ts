@@ -3,20 +3,22 @@ export const PAPER_STYLES = ["postit", "carta", "tarjeta", "cuaderno"] as const;
 export const INKS = ["grafito", "azul", "sepia", "bosque"] as const;
 export const STAMPS = ["ninguna", "cafe", "hoja", "luna", "sol", "pajaro", "montana"] as const;
 export const NOTE_KINDS = ["notica", "del_dia", "abre_cuando"] as const;
-/** What a playlist song can get. */
-export const SONG_REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
-/** What a note can get today, in the order of the buttons. Notes reacted to before keep a song key. */
-export const NOTE_REACTIONS = ["me_encanta", "me_gusta", "me_divierte", "me_entristece", "me_enoja", "me_diablito"] as const;
+/** What a note or a playlist song can get, in the order of the buttons. */
+export const REACTIONS = ["me_encanta", "me_gusta", "me_divierte", "me_entristece", "me_enoja", "me_diablito"] as const;
+/** The earlier reactions: they have no button, but the ones already stored keep showing. */
+export const RETIRED_REACTIONS = ["corazon", "abrazo", "sonrisa", "beso", "ternura"] as const;
 /** Lo que pasa la primera vez que la otra persona abre la notica (lo elige quien escribe). */
 export const OPENING_EFFECTS = ["ninguno", "confeti", "escarcha", "petalos"] as const;
 
 export type PaperColor = (typeof PAPER_COLORS)[number];
 export type PaperStyle = (typeof PAPER_STYLES)[number];
 export type NoteKind = (typeof NOTE_KINDS)[number];
-export type SongReactionKind = (typeof SONG_REACTIONS)[number];
-export type NoteReactionKind = (typeof NOTE_REACTIONS)[number];
-/** Any stored reaction: the database enum holds both sets. */
-export type ReactionKind = SongReactionKind | NoteReactionKind;
+/** A reaction that can be chosen. */
+export type ReactionKind = (typeof REACTIONS)[number];
+/** Any reaction a note or a song may have stored. */
+export type StoredReaction = ReactionKind | (typeof RETIRED_REACTIONS)[number];
+export const STORED_REACTIONS: readonly StoredReaction[] = [...REACTIONS, ...RETIRED_REACTIONS];
+export const isChoosable = (reaction: StoredReaction): reaction is ReactionKind => (REACTIONS as readonly StoredReaction[]).includes(reaction);
 export type Ink = (typeof INKS)[number];
 export type Stamp = (typeof STAMPS)[number];
 export type OpeningEffectKind = (typeof OPENING_EFFECTS)[number];
@@ -62,7 +64,7 @@ export const PAPER_STYLE_LABEL: Record<PaperStyle, string> = {
 };
 
 /** How each reaction looks. Only presentation: the database stores the key. */
-export const REACTION_EMOJI: Record<ReactionKind, string> = {
+export const REACTION_EMOJI: Record<StoredReaction, string> = {
   corazon: "❤️",
   abrazo: "🤗",
   sonrisa: "😊",
@@ -76,7 +78,7 @@ export const REACTION_EMOJI: Record<ReactionKind, string> = {
   me_diablito: "😈",
 };
 
-export const REACTION_LABEL: Record<ReactionKind, string> = {
+export const REACTION_LABEL: Record<StoredReaction, string> = {
   corazon: "Corazón",
   abrazo: "Abrazo",
   sonrisa: "Sonrisa",
@@ -173,7 +175,7 @@ export type NoteSummary = {
    */
   readAt: string | null;
   isFavorite: boolean;
-  reaction: ReactionKind | null; // la reacción de quien recibe
+  reaction: StoredReaction | null; // la reacción de quien recibe
   hasAttachments: boolean;
   /**
    * Signed address of the picture of an image-only note, filled by
@@ -322,7 +324,7 @@ export type DedicationInput = { spaceId: string; musicUrl: string; message: stri
 /** A song of the playlist of the space that was on screen. */
 export type SongTarget = { spaceId: string; source: PlaylistSource; id: string };
 /** What a person left on a song: a reaction, a short comment or both. */
-export type SongFeedback = { source: PlaylistSource; songId: string; userId: string; reaction: SongReactionKind | null; comment: string | null };
+export type SongFeedback = { source: PlaylistSource; songId: string; userId: string; reaction: StoredReaction | null; comment: string | null };
 /** `heard` lists the viewer's songs that the partner has already played. */
 export type SongResponses = { feedback: SongFeedback[]; heard: string[] };
 /**
